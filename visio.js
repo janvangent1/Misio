@@ -686,10 +686,11 @@ function relId(node) {
   return node.getAttributeNS(REL_NS, "id") || node.getAttribute("r:id") || node.getAttribute("Id") || "";
 }
 
-function readMasterShapes(files, mastersName) {
+async function readMasterShapes(files, mastersName) {
   const found = {};
+  const images = {};
   const relsName = mastersName.replace(/[^/]+$/, "_rels/") + "masters.xml.rels";
-  if (!files[mastersName] || !files[relsName]) return found;
+  if (!files[mastersName] || !files[relsName]) return { shapes: found, images };
   const rels = relationships(files[relsName]);
   const doc = parseXml(files[mastersName]);
   for (const master of doc.getElementsByTagNameNS("*", "Master")) {
@@ -705,9 +706,14 @@ function readMasterShapes(files, mastersName) {
     const masterDoc = parseXml(files[path]);
     const shapesNode = [...masterDoc.documentElement.children].find((node) => node.localName === "Shapes");
     const masterShape = shapesNode && [...shapesNode.children].find((node) => node.localName === "Shape");
-    if (masterShape) found[id] = masterShape;
+    if (!masterShape) continue;
+    found[id] = masterShape;
+    const masterRelsName = path.replace(/[^/]+$/, "_rels/") + path.split("/").pop() + ".rels";
+    const masterRels = files[masterRelsName] ? relationships(files[masterRelsName]) : {};
+    const href = await embeddedImage(masterShape, files, path, masterRels);
+    if (href) images[id] = href;
   }
-  return found;
+  return { shapes: found, images };
 }
 
 function userValue(shape, rowName) {
@@ -829,6 +835,71 @@ function setNumber(shape, name) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function flipped(shape, masterShape, name) {
+  const own = cellOf(shape, name);
+  const value = own !== "" ? own : (masterShape ? cellOf(masterShape, name) : "");
+  return value === "1";
+}
+
+function dataImage(bytes) {
+  if (!bytes || bytes.length < 8 || bytes.length > 900000) return "";
+  let mime = "";
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) mime = "image/png";
+  else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) mime = "image/jpeg";
+  else return "";
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000));
+  }
+  return `data:${mime};base64,${btoa(binary)}`;
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("image"));
+    image.src = url;
+  });
+}
+
+async function bitmapHref(bytes) {
+  const direct = dataImage(bytes);
+  if (direct) return direct;
+  if (!bytes || bytes.length < 54 || bytes.length > 900000 || typeof document === "undefined") return "";
+  if (bytes[0] !== 0x42 || bytes[1] !== 0x4d) return "";
+  const blob = new Blob([bytes], { type: "image/bmp" });
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = await loadImage(url);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, image.naturalWidth);
+    canvas.height = Math.max(1, image.naturalHeight);
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    const href = canvas.toDataURL("image/png");
+    return href.startsWith("data:image/png") && href.length <= 1200000 ? href : "";
+  } catch (error) {
+    return "";
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function embeddedImage(shape, files, pageFile, rels) {
+  if (!shape || !files || !pageFile || !rels) return "";
+  for (const foreign of shape.getElementsByTagNameNS("*", "ForeignData")) {
+    let rel = "";
+    for (const child of foreign.children) {
+      if (child.localName === "Rel") rel = relId(child);
+    }
+    const target = rels[rel];
+    if (!target) continue;
+    const href = await bitmapHref(files[resolvePath(pageFile, target)]);
+    if (href) return href;
+  }
+  return "";
+}
+
 function quarterTurn(radians) {
   if (!Number.isFinite(radians)) return 0;
   const deg = ((radians * 180 / Math.PI) % 360 + 360) % 360;
@@ -872,7 +943,7 @@ function readMasters(bytes) {
   return { masters, connectorIds };
 }
 
-function readPage(bytes, pageWidth, pageHeight, catalog, theme) {
+async function readPage(bytes, pageWidth, pageHeight, catalog, theme) {
   const prefix = (theme && theme.prefix) || "";
   const doc = parseXml(bytes);
   const root = doc.documentElement;
@@ -957,6 +1028,18 @@ function readPage(bytes, pageWidth, pageHeight, catalog, theme) {
       noLine: paint.noLine,
       dashed: paint.dashed,
     };
+    if (flipped(shape, masterShape, "FlipX")) box.flipX = true;
+    if (flipped(shape, masterShape, "FlipY")) box.flipY = true;
+    const ownPicture = await embeddedImage(shape, theme && theme.files, theme && theme.pageFile, theme && theme.pageRels);
+    const masterPicture = theme && theme.masterImages ? theme.masterImages[masterId] : "";
+    const picture = ownPicture || masterPicture || "";
+    if (picture) box.image = picture;
+    const weightText = plainCell(shape, "LineWeight") || (masterShape ? plainCell(masterShape, "LineWeight") : "");
+    const weightInches = Number(weightText);
+    if (Number.isFinite(weightInches) && weightInches > 0) {
+      const px = Math.round(weightInches * PX_PER_INCH * 10) / 10;
+      if (px >= 0.75 && px <= 8 && Math.abs(px - 1.5) > 0.35) box.weight = px;
+    }
     const vertical = plainCell(shape, "VerticalAlign") || plainCell(masterShape, "VerticalAlign");
     if (vertical === "0") box.valign = "top";
     else if (vertical === "2") box.valign = "bottom";
@@ -1130,26 +1213,37 @@ async function read(buffer) {
   }
   const mastersName = names.find((name) => /masters\.xml$/.test(name) && !name.includes("_rels"));
   const catalog = mastersName && files[mastersName] ? readMasters(files[mastersName]) : { masters: {}, connectorIds: new Set() };
-  const masterShapes = mastersName && files[mastersName] ? readMasterShapes(files, mastersName) : {};
-  const sheets = pageInfos.map((info, index) => {
-    const page = readPage(files[info.file], info.width, info.height, catalog, {
+  const mastersRead = mastersName && files[mastersName]
+    ? await readMasterShapes(files, mastersName)
+    : { shapes: {}, images: {} };
+  const masterShapes = mastersRead.shapes;
+  const masterImages = mastersRead.images;
+  const sheets = [];
+  for (let index = 0; index < pageInfos.length; index += 1) {
+    const info = pageInfos[index];
+    const relsName = info.file.replace(/[^/]+$/, "_rels/") + info.file.split("/").pop() + ".rels";
+    const page = await readPage(files[info.file], info.width, info.height, catalog, {
       table,
       styles,
       masterShapes,
+      masterImages,
       prefix: "",
       ...(theme ? {
         ...theme,
         colorVariation: info.colorVariation || 0,
         styleVariation: info.styleVariation || 0,
       } : {}),
+      files,
+      pageFile: info.file,
+      pageRels: files[relsName] ? relationships(files[relsName]) : {},
     });
     if (!misio) fitForeign(page.shapes, page.connectors);
-    return {
+    sheets.push({
       name: info.name || ("Page " + (index + 1)),
       shapes: page.shapes,
       connectors: page.connectors,
-    };
-  });
+    });
+  }
   const first = sheets[0] || { shapes: [], connectors: [] };
   return {
     misio,
@@ -1269,8 +1363,8 @@ function shapeXml(id, shape, extra) {
     cell("LocPinX", shape.w / 2, "Width*0.5"),
     cell("LocPinY", shape.h / 2, "Height*0.5"),
     cell("Angle", 0),
-    cell("FlipX", 0),
-    cell("FlipY", 0),
+    cell("FlipX", shape.flipX ? 1 : 0),
+    cell("FlipY", shape.flipY ? 1 : 0),
     shape.beginX == null ? "" : cell("BeginX", shape.beginX),
     shape.beginY == null ? "" : cell("BeginY", shape.beginY),
     shape.endX == null ? "" : cell("EndX", shape.endX),
@@ -1431,7 +1525,7 @@ function buildPage(sheet, mediaFiles, nextImage) {
         "../media/" + imageName,
       ]);
       extra = `${cell("ImgOffsetX", 0)}${cell("ImgOffsetY", 0)}${cell("ImgWidth", width, "Width*1")}${cell("ImgHeight", height, "Height*1")}<ForeignData ForeignType="Bitmap" CompressionType="PNG"><Rel r:id="${rel}"/></ForeignData>`;
-      hideText = true;
+      hideText = !shape.image;
     }
     const kind = VECTOR_TYPES.has(shape.type) && !png ? shape.type : "process";
     shapeXmls.push(shapeXml(id, {
@@ -1443,8 +1537,10 @@ function buildPage(sheet, mediaFiles, nextImage) {
       fill: shape.fill || "#fffcf7",
       line: shape.line || "#1c1915",
       ink: shape.ink || "",
-      weight: shape.type === "bus" ? 0.03 : 0.015625,
-      dashed: shape.type === "text",
+      weight: Number(shape.weight) > 0 ? Number(shape.weight) / PX_PER_INCH : (shape.type === "bus" ? 0.03 : 0.015625),
+      flipX: Boolean(shape.flipX),
+      flipY: Boolean(shape.flipY),
+      dashed: shape.type === "text" ? true : Boolean(shape.dashed),
       noFill: shape.type === "bus" || Boolean(shape.noFill),
       hideText,
       valign: shape.type === "lane" || shape.valign === "top" ? 0 : shape.valign === "bottom" ? 2 : 1,
@@ -1473,6 +1569,7 @@ function buildPage(sheet, mediaFiles, nextImage) {
       text: connector.text || "",
       fill: "#fffcf7",
       line: connector.color || "#1c1915",
+      ink: connector.ink || "",
       noFill: true,
       dashed: Boolean(connector.dashed),
       geometry: line.geometry,

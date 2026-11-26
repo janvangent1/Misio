@@ -4,7 +4,7 @@ A small flowchart editor.
 
 Misio is a small flowchart editor that runs in the browser. It draws
 shapes, connectors, and labels on a tidy page.
-It imports and exports Visio `.vsdx` drawings, and it does not need Visio installed. A drawing exported here comes back intact. A drawing made in Visio comes in as its shapes, text, and connectors; Visio stencils Misio does not know become plain boxes.
+It imports and exports Visio `.vsdx` drawings, and it does not need Visio installed. A drawing exported here comes back intact. A drawing made in Visio comes in as its shapes, text, connectors, and pages. Theme colors, text alignment, corner radius, line weight, dashes, pictures, and horizontal or vertical flips are kept. Rotation is kept when it is a quarter turn. A connector has to join two shapes. Visio stencils Misio does not know become plain boxes. Pictures that are not PNG, JPEG, or a Windows bitmap, and photos larger than about 900KB, are left out.
 
 ![Misio with a Belgian single-line diagram](screenshot.png)
 
@@ -92,31 +92,36 @@ Drag a shape from the list onto the page. Positions snap to a 20-pixel grid.
 | Select (V) | move a shape, or resize it from a corner |
 | Snap | on by default. Shapes and lines sit on the grid. Turn it off to drag continuously. |
 | Rotate (R) | turn the selected shapes a quarter turn. Shift-click, or Shift+R, turns the other way. |
-| Connector (C) | drag from a port to a port. The menu beside it sets no arrow, one arrow, or two arrows. Automatic keeps one arrow on a flowchart and none on an AREI wire. Select a connector and use Color to change that line. With no color chosen, the line stays black. |
+| Connector (C) | drag from a port to a port. The menu beside it sets no arrow, one arrow, or two arrows. Automatic keeps one arrow on a flowchart and none on an AREI wire. Select a connector and use Color for the line and Text for the label. With no color chosen, both stay black. Drag a segment of a selected connector to bend it. Drag a round end handle onto another shape to reconnect that end. |
 | Bus (B) | drag a horizontal bar. Drop a symbol on the bar to add a tap and a wire. |
 | Ctrl-click or Shift-click | add or remove a shape. Hold Ctrl and drag a box to select everything inside it. Drag one selected shape and the others move with it. |
-| Align left | line up the left edges of the selected shapes |
+| Align | line the selection up on the left, center, right, top, middle, or bottom. Same width and same height copy the last selected shape. |
+| Order | bring a shape forward or to the front, or send it backward or to the back. Lanes stay at the back. A background picture can be brought in front of the diagram. |
 | Space | space the selected shapes evenly |
+| Format | copy the look of the selection. One click arms it for the next shape or connector. Double-click keeps it on until Escape. Ctrl+Shift+C copies, and Ctrl+Shift+V applies it to the selection. |
+| Shape colors | with a shape selected: Fill, Line, and Text are separate. The line can be thin, normal, or thick, and it can be dashed. |
+| Find | the box in the toolbar. Enter and Shift+Enter, or F3 and Shift+F3, move through matches on every page. Ctrl+F focuses the box. |
+| Pages | the tabs under the canvas. Click a tab to show that page. Click the current name, double-click a tab, or press F2 to rename it. + adds a page. The copy icon duplicates the current page. × closes a page when more than one is open. |
 | Ctrl+C, Ctrl+V, Ctrl+D | copy, paste, and duplicate the selection |
 | Search | the box above the shape list. Try rcd or stopcontact. |
-| Double-click | edit the text on a shape or on a connector |
+| Double-click | edit the text on a shape or on a connector. On an off-page shape whose text matches a page name, it opens that page instead. |
 | Delete | remove the selection |
 | Arrow keys | nudge the selected shape by one grid step |
 | Space + drag | pan the page. The middle mouse button pans too. |
 | Wheel, + and − | zoom |
 | Fit | fit the whole diagram in the window |
-| Arrange | lay the flowchart out from top to bottom (Ctrl+Shift+L). Swimlanes stay where they are. |
+| Arrange | lay the flowchart out from top to bottom (Ctrl+Shift+L). Swimlanes stay where they are. A stored connector bend is cleared. |
 | Swimlane | add a process lane (L). Click again for the next row. Shift-click, or Shift+L, adds a column. Double-click the name to rename it. Select a lane and use Color to give that lane its own color. Steps inside the lane move with it. |
 | New symbol | under the shape list. Draw with line, rectangle, ellipse, circle, polyline, or dot. Fill and Thick style a shape. Text is typed on the pad. Connector sets where a wire attaches: drag it, click it to change the side the wire leaves, and Shift-click removes it. Image places a picture behind that symbol. The wheel zooms the pad, and zooming out past the whole symbol makes the icon larger, up to four times. The right mouse button moves the view. Snap joins a stroke to the grid or to a nearby stroke. Undo and Redo are on the pad. Save puts it in the Custom group for everyone on that server. |
 | Legend | add a key of every symbol used on the page, in the bottom right corner. Click it again to refresh the key. |
 | Background | place a picture behind the whole diagram. Drag it to move it, drag a corner to stretch it, and Rotate turns it. Arrow keys nudge it, and Delete removes it. Choosing another picture keeps the size and place already set. |
 | Language | English, Nederlands, or Français. Buttons, messages, shape names, and the legend follow the choice. Text you type on a shape stays as you wrote it. English is the default. |
 | Undo / Redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
-| New / Open / Save | a Misio JSON file. Save is also Ctrl+S. |
-| Import Visio | open a `.vsdx` file. A drawing exported here comes back intact. A drawing made in Visio comes in as its shapes, text, and connectors. |
-| Export Visio | download a `.vsdx` file Visio can open. Flowchart shapes stay shapes. Other symbols are drawn as pictures, and the Misio drawing is kept inside the file. |
-| Export SVG | download the drawing as misio.svg |
-| Export PDF | open one sheet, with the title and the drawing, and print it. Choose Save as PDF. |
+| New / Open / Save | a Misio JSON file. Save is also Ctrl+S. Every page is in the file. |
+| Import Visio | open a `.vsdx` file. Each Visio page becomes its own tab. A drawing exported here comes back intact. |
+| Export Visio | download a `.vsdx` file Visio can open, one page per tab. Flowchart shapes stay shapes. Other symbols are drawn as pictures, and the Misio drawing is kept inside the file. |
+| Export SVG | download every page as misio.svg. One page is a single drawing. Several pages are stacked, with the tab name above each one. |
+| Export PDF | open one print sheet per page, with the tab name as the title, and print it. Choose Save as PDF. |
 | Report | send a bug or a request. It is stored by `serve.py`. |
 
 Connectors stay orthogonal and stay glued to their ports when a shape moves.
@@ -155,7 +160,7 @@ Double-click the shape to add a caption under the symbol.
 
 ## Example
 
-`eendraadschema.json` is a Belgian single-line diagram. Use Open, then Fit.
+`test visio/eendraadschema.json` is a Belgian single-line diagram. Use Open, then Fit.
 Leave Arrange alone on that file: Arrange lays a page out as a flowchart.
 
 ## Files
@@ -175,7 +180,7 @@ Leave Arrange alone on that file: Arrange lays a page out as a flowchart.
 | `admin.html` | the admin page |
 | `deploy/SETUP.md` | how to run it on the Raspberry Pi |
 | `favicon.svg`, `favicon.ico` | the browser icon |
-| `eendraadschema.json` | the example single-line diagram |
+| `test visio/eendraadschema.json` | the example single-line diagram |
 | `screenshot.png` | the picture above |
 | `README.md` | this file |
 
@@ -184,8 +189,12 @@ A saved diagram is JSON:
 ```
 app: "Misio"
 title: "Misio"
-version: 1
-shapes: id, type, x, y, w, h, text, optionally rotation (`90`, `180`, or `270`), and for a swimlane optionally axis (`row` or `column`) and color (`#rrggbb`). A custom symbol also keeps its own copy: name, extent, strokes (line, rectangle, ellipse, polyline, or text), an optional picture, and connection points
-connectors: id, fromId, fromPort, toId, toPort, text, and optionally ends (`none`, `end`, or `both`) and color (`#rrggbb`)
-background: an optional picture behind the page, with x, y, w, h, and optionally rotation (`90`, `180`, or `270`)
+version: 1 for one page, 2 when there are several
+page: the open tab
+pages: each page has a name, shapes, connectors, and an optional background
+shapes: id, type, x, y, w, h, text, optionally rotation (`90`, `180`, or `270`), flipX, flipY, fill, line, ink, noFill, noLine, dashed, weight, valign (`top` or `bottom`), halign (`left` or `right`), fontSize, radius, and image. A swimlane uses axis (`row` or `column`) and color (`#rrggbb`). A custom symbol also keeps its own copy: name, extent, strokes (line, rectangle, ellipse, polyline, or text), an optional picture, and connection points
+connectors: id, fromId, fromPort, toId, toPort, text, and optionally ends (`none`, `end`, or `both`), color, ink, dashed, and bend (`{ axis: "h", y }` or `{ axis: "v", x }`)
+background: an optional picture, with x, y, w, h, optionally rotation (`90`, `180`, or `270`), and front when the picture sits over the diagram
 ```
+
+The top-level `shapes`, `connectors`, and `background` repeat the open page, so an older file with only those fields still opens. A file that is not a diagram, a Visio file that cannot be read, and an export that cannot be made each say so in the status line. A stored drawing that cannot be restored leaves the page as it is, and that stored copy is dropped so the next open is not stuck on it. When `serve.py` is running, a script error on the page is also listed under errors on the admin page.

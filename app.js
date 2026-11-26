@@ -73,6 +73,8 @@ const laneSwatches = [...document.querySelectorAll(".lane-swatch")];
 const connectorColorWrap = document.getElementById("connector-color-wrap");
 const connectorColorInput = document.getElementById("connector-color");
 const connectorSwatches = [...document.querySelectorAll(".connector-swatch")];
+const connectorInkInput = document.getElementById("connector-ink");
+const connectorInkSwatches = [...document.querySelectorAll(".connector-ink")];
 const shapeColorWrap = document.getElementById("shape-color-wrap");
 const shapeFillInput = document.getElementById("shape-fill");
 const shapeLineInput = document.getElementById("shape-line");
@@ -222,10 +224,19 @@ function shapeRecord(shape) {
     if (ink) record.ink = ink;
     if (shape.noFill) record.noFill = true;
     if (shape.noLine) record.noLine = true;
+    if (shape.dashed) record.dashed = true;
+    const weight = Number(shape.weight);
+    if (Number.isFinite(weight) && weight >= 0.75 && weight <= 8 && Math.abs(weight - 1.5) > 0.2) {
+      record.weight = Math.round(weight * 10) / 10;
+    }
     if (shape.valign === "top" || shape.valign === "bottom") record.valign = shape.valign;
     if (shape.halign === "left" || shape.halign === "right") record.halign = shape.halign;
     if (Number(shape.fontSize) >= 8) record.fontSize = Math.round(Number(shape.fontSize));
     if (Number(shape.radius) > 0) record.radius = Math.round(Number(shape.radius));
+    if (shape.flipX) record.flipX = true;
+    if (shape.flipY) record.flipY = true;
+    const image = shapeImage(shape.image);
+    if (image) record.image = image;
   }
   return record;
 }
@@ -242,7 +253,11 @@ function connectorRecord(connector) {
   if (knownEnds(connector.ends)) record.ends = connector.ends;
   const color = laneHex(connector.color);
   if (color && color !== CONNECTOR_INK) record.color = color;
+  const ink = laneHex(connector.ink);
+  if (ink && ink !== CONNECTOR_INK) record.ink = ink;
   if (connector.dashed) record.dashed = true;
+  const bend = sanitizeBend(connector.bend);
+  if (bend) record.bend = bend;
   return record;
 }
 
@@ -258,7 +273,28 @@ function sanitizeBackground(raw) {
   if (w < 20 || h < 20 || w > 8000 || h > 8000) return null;
   const background = { href, x, y, w, h };
   if (shapeAngle(raw)) background.rotation = shapeAngle(raw);
+  if (raw.front) background.front = true;
   return background;
+}
+
+function shapeImage(value) {
+  const href = String(value || "");
+  if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(href) || href.length > 1200000) return "";
+  return href;
+}
+
+function copyPicture(shape, raw) {
+  if (!shape || !raw || shape.type === "lane") return;
+  if (raw.flipX) shape.flipX = true;
+  if (raw.flipY) shape.flipY = true;
+  const image = shapeImage(raw.image);
+  if (image) shape.image = image;
+}
+
+function labelChip(ink) {
+  const { r, g, b } = hexChannels(ink || CONNECTOR_INK);
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return luminance > 0.72 ? "#1c1915" : "#fffcf7";
 }
 
 function pageTitle(name, n) {
@@ -570,9 +606,32 @@ function localPortPoint(shape, port) {
   }
 }
 
+function flipPoint(point, center, shape) {
+  return {
+    x: shape && shape.flipX ? center.x * 2 - point.x : point.x,
+    y: shape && shape.flipY ? center.y * 2 - point.y : point.y,
+  };
+}
+
+function flipVector(vector, shape) {
+  return [
+    shape && shape.flipX ? -vector[0] : vector[0],
+    shape && shape.flipY ? -vector[1] : vector[1],
+  ];
+}
+
+function flipTransform(shape) {
+  if (!shape || (!shape.flipX && !shape.flipY)) return "";
+  const center = shapeCenter(shape);
+  const sx = shape.flipX ? -1 : 1;
+  const sy = shape.flipY ? -1 : 1;
+  return `translate(${center.x} ${center.y}) scale(${sx} ${sy}) translate(${-center.x} ${-center.y})`;
+}
+
 function portPoint(shape, port) {
   const local = contentShape(shape);
-  return turnPoint(localPortPoint(local, port), shapeCenter(shape), local.turn);
+  const center = shapeCenter(shape);
+  return turnPoint(flipPoint(localPortPoint(local, port), center, shape), center, local.turn);
 }
 
 function portVectorOf(shape, port) {
@@ -580,12 +639,12 @@ function portVectorOf(shape, port) {
   if (symbol) {
     const item = symbol.ports.find((entry) => entry.id === port);
     const base = item && PORT_VECTOR[item.dir] ? PORT_VECTOR[item.dir] : PORT_VECTOR.bottom;
-    return turnVector(base, shapeAngle(shape));
+    return turnVector(flipVector(base, shape), shapeAngle(shape));
   }
   const found = shape && symbolPorts(shape);
   const item = found && found.ports.find((entry) => entry.id === port);
   const base = item && PORT_VECTOR[item.dir] ? PORT_VECTOR[item.dir] : (PORT_VECTOR[port] || PORT_VECTOR.bottom);
-  return turnVector(base, shapeAngle(shape));
+  return turnVector(flipVector(base, shape), shapeAngle(shape));
 }
 
 function dedupe(points) {
@@ -623,15 +682,50 @@ function routePoints(start, startVec, end, endVec) {
   return dedupe(points);
 }
 
+function sanitizeBend(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (raw.axis === "h") {
+    const y = Number(raw.y);
+    if (!Number.isFinite(y)) return null;
+    return { axis: "h", y };
+  }
+  if (raw.axis === "v") {
+    const x = Number(raw.x);
+    if (!Number.isFinite(x)) return null;
+    return { axis: "v", x };
+  }
+  return null;
+}
+
+function bendOf(connector) {
+  return connector ? sanitizeBend(connector.bend) : null;
+}
+
+function routeBent(start, startVec, end, endVec, bend) {
+  const [sdx, sdy] = startVec;
+  const [edx, edy] = endVec;
+  const p1 = { x: start.x + sdx * STUB, y: start.y + sdy * STUB };
+  const p2 = { x: end.x + edx * STUB, y: end.y + edy * STUB };
+  if (bend.axis === "v") {
+    const x = bend.x;
+    return dedupe([start, p1, { x, y: p1.y }, { x, y: p2.y }, p2, end]);
+  }
+  const y = bend.y;
+  return dedupe([start, p1, { x: p1.x, y }, { x: p2.x, y }, p2, end]);
+}
+
 function connectorPoints(connector) {
   const from = getShape(connector.fromId);
   const to = getShape(connector.toId);
   if (!from || !to) return null;
-  return routePoints(
+  const bend = bendOf(connector);
+  const route = bend ? routeBent : routePoints;
+  return route(
     portPoint(from, connector.fromPort),
     portVectorOf(from, connector.fromPort),
     portPoint(to, connector.toPort),
     portVectorOf(to, connector.toPort),
+    bend,
   );
 }
 
@@ -833,12 +927,27 @@ function shapePaint(shape) {
   const keepsLine = shape.type !== "lane" && shape.type !== "legend" && shape.type !== "bus";
   let stroke = shape.noLine ? "none" : (line || "#1c1915");
   if (selected && (!keepsLine || shape.noLine)) stroke = "#184e86";
+  const weight = shape.noLine ? 1.5 : shapeStroke(shape);
   return {
     fill: shape.noFill ? "none" : (fill || "#fffcf7"),
     stroke,
-    sw: selected ? 2.25 : 1.5,
+    sw: selected ? weight + 0.75 : weight,
+    dash: shape.dashed ? "5 4" : "",
     selected,
   };
+}
+
+function shapeStroke(shape) {
+  const weight = Number(shape && shape.weight);
+  if (!Number.isFinite(weight)) return 1.5;
+  return Math.min(8, Math.max(0.75, weight));
+}
+
+function storedWeight(shape) {
+  const weight = shapeStroke(shape);
+  if (weight <= 1.2) return 1;
+  if (weight >= 2.2) return 3;
+  return 1.5;
 }
 
 function labelInk(shape) {
@@ -1072,6 +1181,34 @@ function paintSelectedShapeLine(value) {
     }
   }
   return changed;
+}
+
+function paintSelectedShapeWeight(value) {
+  const shapes = selectedColorShapes();
+  if (!shapes.length) return false;
+  const wanted = Number(value);
+  let changed = false;
+  for (const shape of shapes) {
+    if (Math.abs(wanted - 1.5) < 0.05) {
+      if (shape.weight) {
+        delete shape.weight;
+        changed = true;
+      }
+    } else if (shape.weight !== wanted) {
+      shape.weight = wanted;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function toggleSelectedShapeDash() {
+  const shapes = selectedColorShapes();
+  if (!shapes.length) return false;
+  const enable = !shapes.every((shape) => shape.dashed);
+  let changed = false;
+  for (const shape of shapes) changed = assignFlag(shape, "dashed", enable) || changed;
+  return enable;
 }
 
 function paintSelectedShapeInk(value) {
@@ -1359,6 +1496,7 @@ function drawCustomSymbol(parent, shape, paint) {
       "stroke-width": paint.sw * (stroke.weight === 2 ? 2.2 : 1),
       "stroke-linejoin": "round",
       "stroke-linecap": "round",
+      "stroke-dasharray": paint.dash || null,
     };
     if (stroke.kind === "line") {
       const start = customIconPoint(shape, stroke.x1, stroke.y1);
@@ -1444,7 +1582,20 @@ function drawOutline(parent, shape, paint) {
     stroke: paint.stroke,
     "stroke-width": paint.sw,
     "stroke-linejoin": "round",
+    "stroke-dasharray": paint.dash || null,
   };
+  if (shape.image && shape.type !== "lane" && shape.type !== "legend" && shape.type !== "bus") {
+    const node = el("image", {
+      x,
+      y,
+      width: w,
+      height: h,
+      preserveAspectRatio: "none",
+    }, parent);
+    node.setAttribute("href", shape.image);
+    node.setAttributeNS("http://www.w3.org/1999/xlink", "href", shape.image);
+    common.fill = "none";
+  }
   if (shape.type === "legend") {
     drawLegend(parent, shape, paint);
     return;
@@ -1463,6 +1614,7 @@ function drawOutline(parent, shape, paint) {
       stroke: paint.stroke,
       "stroke-width": Math.max(paint.sw, 2.5),
       "stroke-linecap": "round",
+      "stroke-dasharray": paint.dash || null,
     }, parent);
     return;
   }
@@ -1472,7 +1624,8 @@ function drawOutline(parent, shape, paint) {
   }
   const pack = symbolPack(shape.type);
   if (pack) {
-    pack.draw(parent, shape, paint);
+    const target = paint.dash ? el("g", { "stroke-dasharray": paint.dash }, parent) : parent;
+    pack.draw(target, shape, paint);
     return;
   }
   if (shape.type === "decision") {
@@ -1486,8 +1639,8 @@ function drawOutline(parent, shape, paint) {
   if (shape.type === "subprocess") {
     el("rect", { x, y, width: w, height: h, rx: 4, ...common }, parent);
     const inset = Math.min(16, w * 0.12);
-    el("line", { x1: x + inset, y1: y, x2: x + inset, y2: bottom, stroke: paint.stroke, "stroke-width": paint.sw }, parent);
-    el("line", { x1: right - inset, y1: y, x2: right - inset, y2: bottom, stroke: paint.stroke, "stroke-width": paint.sw }, parent);
+    el("line", { x1: x + inset, y1: y, x2: x + inset, y2: bottom, stroke: paint.stroke, "stroke-width": paint.sw, "stroke-dasharray": paint.dash || null }, parent);
+    el("line", { x1: right - inset, y1: y, x2: right - inset, y2: bottom, stroke: paint.stroke, "stroke-width": paint.sw, "stroke-dasharray": paint.dash || null }, parent);
     return;
   }
   if (shape.type === "document") {
@@ -1561,7 +1714,7 @@ function drawOutline(parent, shape, paint) {
       el("rect", {
         x, y, width: w, height: h, rx: 2,
         ...common,
-        "stroke-dasharray": paint.selected ? "0" : "4 3",
+        "stroke-dasharray": shape.dashed ? "5 4" : (paint.selected ? null : "4 3"),
       }, parent);
     }
     return;
@@ -1607,7 +1760,9 @@ function drawShapeBody(parent, shape) {
     const center = shapeCenter(shape);
     target = el("g", { transform: `rotate(${local.turn} ${center.x} ${center.y})` }, parent);
   }
-  drawOutline(target, local, paint);
+  const flip = flipTransform(local);
+  const outlineParent = flip ? el("g", { transform: flip }, target) : target;
+  drawOutline(outlineParent, local, paint);
   if (local.type !== "lane") drawLabel(target, local);
   if (local.type === "decision") drawDecisionSides(target, local);
   const label = shape.type === "legend"
@@ -1677,6 +1832,20 @@ function paintSelectedConnector(value) {
   return true;
 }
 
+function paintSelectedConnectorInk(value) {
+  const connector = selectedConnector();
+  if (!connector) return false;
+  const color = laneHex(value);
+  const stored = color && color !== CONNECTOR_INK ? color : "";
+  if (stored) {
+    if (connector.ink === stored) return false;
+    connector.ink = stored;
+  } else if (connector.ink) {
+    delete connector.ink;
+  } else return false;
+  return true;
+}
+
 function arrowMarkerAttrs(ends) {
   if (ends === "none") return {};
   const attrs = {};
@@ -1721,14 +1890,16 @@ function drawConnector(parent, connector, options = {}) {
   if (!label || options.preview) return;
   const mid = midpoint(points);
   const width = textWidth(label, 12) + 12;
+  const ink = laneHex(connector.ink) || CONNECTOR_INK;
+  const chip = labelChip(ink);
   el("rect", {
     x: mid.x - width / 2,
     y: mid.y - 9,
     width,
     height: 18,
     rx: 4,
-    fill: "#fffcf7",
-    stroke: "#e2dcd2",
+    fill: chip,
+    stroke: chip === "#1c1915" ? "#3a342c" : "#e2dcd2",
   }, parent);
   const text = el("text", {
     x: mid.x,
@@ -1737,7 +1908,7 @@ function drawConnector(parent, connector, options = {}) {
     "dominant-baseline": "middle",
     "font-family": "Segoe UI, Helvetica Neue, sans-serif",
     "font-size": 12,
-    fill: "#1c1915",
+    fill: ink,
   }, parent);
   text.textContent = label;
 }
@@ -1745,7 +1916,7 @@ function drawConnector(parent, connector, options = {}) {
 function portsVisible(shape) {
   if (shape.type === "legend" || shape.type === "lane") return false;
   if (state.tool === "connect") return true;
-  if (state.gesture && state.gesture.type === "connect") return true;
+  if (state.gesture && (state.gesture.type === "connect" || state.gesture.type === "rewire")) return true;
   if (state.selection && state.selection.kind === "shape" && selectedShapeIds().length === 1 && state.selection.id === shape.id) return true;
   return state.hover && state.hover.kind === "shape" && state.hover.id === shape.id;
 }
@@ -1770,6 +1941,25 @@ function drawPageBackground(parent) {
 }
 
 function drawChrome(parent) {
+  if (state.selection && state.selection.kind === "shape" && selectedShapeIds().length > 1) {
+    const pad = 4 / state.view.scale;
+    const dash = `${5 / state.view.scale} ${4 / state.view.scale}`;
+    for (const id of selectedShapeIds()) {
+      const shape = getShape(id);
+      if (!shape) continue;
+      el("rect", {
+        x: shape.x - pad,
+        y: shape.y - pad,
+        width: shape.w + pad * 2,
+        height: shape.h + pad * 2,
+        fill: "none",
+        stroke: "#184e86",
+        "stroke-width": 1.5 / state.view.scale,
+        "stroke-dasharray": dash,
+        "pointer-events": "none",
+      }, parent);
+    }
+  }
   const frame = selectedFrame();
   if (!frame) return;
   if (state.selection.kind === "background") {
@@ -1843,7 +2033,8 @@ function contentBounds() {
 }
 
 function drawDiagram(parent, interactive) {
-  drawPageBackground(parent);
+  const pictureFront = Boolean(state.doc.background && state.doc.background.front);
+  if (!pictureFront) drawPageBackground(parent);
   for (const shape of state.doc.shapes) {
     if (shape.type !== "lane") continue;
     const group = el("g", { "data-shape-id": shape.id, role: "group", "aria-label": shape.text || shape.type }, parent);
@@ -1855,8 +2046,70 @@ function drawDiagram(parent, interactive) {
     const group = el("g", { "data-shape-id": shape.id, role: "group", "aria-label": shape.text || shape.type }, parent);
     drawShapeBody(group, shape);
   }
+  if (pictureFront) drawPageBackground(parent);
   if (interactive) drawPreview(parent);
   if (interactive) drawChrome(parent);
+  if (interactive) drawConnectorHandles(parent);
+}
+
+function bendGrip(points, bend) {
+  if (!points || points.length < 2) return null;
+  let best = null;
+  let bestLen = -1;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const horizontal = Math.abs(a.y - b.y) <= Math.abs(a.x - b.x);
+    const axis = horizontal ? "h" : "v";
+    if (bend && axis !== bend.axis) continue;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len > bestLen) {
+      bestLen = len;
+      best = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, axis };
+    }
+  }
+  return best;
+}
+
+function connectorHandles(connector) {
+  const points = connectorPoints(connector);
+  if (!points || points.length < 2) return [];
+  const handles = [
+    { kind: "from", x: points[0].x, y: points[0].y },
+    { kind: "to", x: points[points.length - 1].x, y: points[points.length - 1].y },
+  ];
+  const grip = bendGrip(points, bendOf(connector));
+  if (grip) handles.push({ kind: "bend", x: grip.x, y: grip.y, axis: grip.axis });
+  return handles;
+}
+
+function drawConnectorHandles(parent) {
+  const connector = selectedConnector();
+  if (!connector || state.tool !== "select") return;
+  const size = 8 / state.view.scale;
+  for (const handle of connectorHandles(connector)) {
+    if (handle.kind === "bend") {
+      el("rect", {
+        x: handle.x - size / 2,
+        y: handle.y - size / 2,
+        width: size,
+        height: size,
+        fill: "#fffcf7",
+        stroke: "#184e86",
+        "stroke-width": 1.5 / state.view.scale,
+        transform: `rotate(45 ${handle.x} ${handle.y})`,
+      }, parent);
+    } else {
+      el("circle", {
+        cx: handle.x,
+        cy: handle.y,
+        r: size / 2,
+        fill: "#184e86",
+        stroke: "#fffcf7",
+        "stroke-width": 1.5 / state.view.scale,
+      }, parent);
+    }
+  }
 }
 
 function drawPreview(parent) {
@@ -1887,6 +2140,24 @@ function drawPreview(parent) {
       "stroke-width": 2.5,
       "stroke-linecap": "round",
       "stroke-dasharray": "6 4",
+    }, parent);
+    return;
+  }
+  if (gesture.type === "rewire") {
+    const connector = getConnector(gesture.id);
+    if (!connector) return;
+    const fixedId = gesture.end === "from" ? connector.toId : connector.fromId;
+    const fixedPort = gesture.end === "from" ? connector.toPort : connector.fromPort;
+    const shape = getShape(fixedId);
+    if (!shape) return;
+    el("path", {
+      d: toPath(previewPoints(shape, fixedPort, gesture.pointer)),
+      fill: "none",
+      stroke: "#7aa0c4",
+      "stroke-width": 1.7,
+      "stroke-linejoin": "round",
+      "stroke-linecap": "round",
+      "stroke-dasharray": "5 4",
     }, parent);
     return;
   }
@@ -1935,6 +2206,56 @@ function addPage() {
   state.selection = null;
   commitChange(before);
   render();
+}
+
+function uniquePageName(name) {
+  const base = String(name || "").trim() || ui("page-name", { n: state.page + 1 });
+  const taken = new Set(state.pages.map((page) => String(page.name || "").trim().toLowerCase()));
+  let n = 2;
+  let next = `${base} ${n}`;
+  while (taken.has(next.toLowerCase())) {
+    n += 1;
+    next = `${base} ${n}`;
+  }
+  return next.slice(0, 80);
+}
+
+function duplicatePage() {
+  const before = serialize();
+  closeEditor(true);
+  const copy = pageFromRaw(pagePayload(state.doc), state.page + 1);
+  copy.name = uniquePageName(state.doc.name);
+  state.pages.splice(state.page + 1, 0, copy);
+  state.page += 1;
+  state.doc = copy;
+  state.selection = null;
+  commitChange(before);
+  render();
+  setStatus(ui("page-copied", { name: copy.name }));
+}
+
+function pageIndexNamed(label) {
+  const wanted = String(label || "").split("\n")[0].trim().toLowerCase();
+  if (!wanted) return -1;
+  return state.pages.findIndex((page, index) => {
+    const stored = String(page.name || "").trim().toLowerCase();
+    const shown = pageTitle(page.name, index + 1).trim().toLowerCase();
+    return stored === wanted || shown === wanted;
+  });
+}
+
+function jumpFromOffpage(shape) {
+  if (!shape || shape.type !== "offpage") return false;
+  const index = pageIndexNamed(shape.text);
+  if (index < 0) return false;
+  const name = pageTitle(state.pages[index].name, index + 1);
+  if (index === state.page) {
+    setStatus(ui("page-here", { name }));
+    return true;
+  }
+  showPage(index);
+  setStatus(ui("page-jumped", { name: state.doc.name }));
+  return true;
 }
 
 function closePage(index) {
@@ -2054,6 +2375,14 @@ function renderPageTabs() {
   add.title = ui("page-add");
   add.setAttribute("aria-label", ui("page-add"));
   add.addEventListener("click", addPage);
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "page-tab-copy";
+  copy.innerHTML = `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 16V6.5A1.5 1.5 0 0 1 7.5 5H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+  copy.title = ui("page-copy");
+  copy.setAttribute("aria-label", ui("page-copy"));
+  copy.addEventListener("click", duplicatePage);
+  bar.appendChild(copy);
   bar.appendChild(add);
 }
 
@@ -2205,6 +2534,14 @@ function updateChrome() {
       const matched = colored.every((shape) => (laneHex(shape.ink) || "") === wanted);
       swatch.setAttribute("aria-pressed", matched ? "true" : "false");
     }
+    const weight = storedWeight(colored[colored.length - 1]);
+    const sameWeight = colored.every((shape) => storedWeight(shape) === weight);
+    for (const step of document.querySelectorAll(".stroke-step")) {
+      const wanted = Number(step.dataset.weight);
+      step.setAttribute("aria-pressed", sameWeight && Math.abs(wanted - weight) < 0.05 ? "true" : "false");
+    }
+    const dashButton = document.getElementById("shape-dash");
+    if (dashButton) dashButton.setAttribute("aria-pressed", colored.every((shape) => shape.dashed) ? "true" : "false");
   }
   const connector = selectedConnector();
   connectorColorWrap.hidden = !connector;
@@ -2214,6 +2551,14 @@ function updateChrome() {
     for (const swatch of connectorSwatches) {
       const wanted = laneHex(swatch.dataset.color) || CONNECTOR_INK;
       swatch.setAttribute("aria-pressed", current === wanted ? "true" : "false");
+    }
+  }
+  if (connector && connectorInkInput && document.activeElement !== connectorInkInput) {
+    const ink = laneHex(connector.ink) || CONNECTOR_INK;
+    if (laneHex(connectorInkInput.value) !== ink) connectorInkInput.value = ink;
+    for (const swatch of connectorInkSwatches) {
+      const wanted = laneHex(swatch.dataset.color) || CONNECTOR_INK;
+      swatch.setAttribute("aria-pressed", ink === wanted ? "true" : "false");
     }
   }
   const painting = Boolean(state.format && state.format.armed && state.tool === "select");
@@ -2365,10 +2710,98 @@ function hitConnector(point) {
   return null;
 }
 
+function hitConnectorHandle(point) {
+  const connector = selectedConnector();
+  if (!connector || state.tool !== "select") return null;
+  const reach = 10 / state.view.scale;
+  let best = null;
+  let bestDistance = reach;
+  for (const handle of connectorHandles(connector)) {
+    if (handle.kind === "bend") continue;
+    const distance = Math.hypot(point.x - handle.x, point.y - handle.y);
+    if (distance <= bestDistance) {
+      best = handle;
+      bestDistance = distance;
+    }
+  }
+  if (best) return best;
+  for (const handle of connectorHandles(connector)) {
+    if (handle.kind !== "bend") continue;
+    const distance = Math.hypot(point.x - handle.x, point.y - handle.y);
+    if (distance <= reach) return handle;
+  }
+  return null;
+}
+
+function segmentAxis(connector, point) {
+  const points = connectorPoints(connector);
+  if (!points) return "h";
+  let best = "h";
+  let bestDistance = Infinity;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const distance = distanceToSegment(point, a, b);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = Math.abs(a.y - b.y) <= Math.abs(a.x - b.x) ? "h" : "v";
+    }
+  }
+  return best;
+}
+
+function setBend(connector, axis, point) {
+  if (axis === "v") connector.bend = { axis: "v", x: maybeSnap(point.x) };
+  else connector.bend = { axis: "h", y: maybeSnap(point.y) };
+}
+
+function bendIsAutomatic(connector) {
+  const saved = bendOf(connector);
+  if (!saved) return true;
+  delete connector.bend;
+  const points = connectorPoints(connector);
+  connector.bend = saved;
+  if (!points) return false;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    if (saved.axis === "h" && Math.abs(a.y - b.y) < 1 && Math.abs(a.y - saved.y) < 1) return true;
+    if (saved.axis === "v" && Math.abs(a.x - b.x) < 1 && Math.abs(a.x - saved.x) < 1) return true;
+  }
+  return false;
+}
+
+function movingBendOrigins(ids) {
+  const set = ids instanceof Set ? ids : new Set(ids);
+  const origins = {};
+  for (const connector of state.doc.connectors) {
+    const bend = bendOf(connector);
+    if (!bend) continue;
+    if (!set.has(connector.fromId) || !set.has(connector.toId)) continue;
+    origins[connector.id] = bend;
+  }
+  return origins;
+}
+
+function applyBendShift(shapeOrigins, bendOrigins) {
+  for (const [id, origin] of Object.entries(bendOrigins || {})) {
+    const connector = getConnector(id);
+    if (!connector) continue;
+    const from = getShape(connector.fromId);
+    const fromOrigin = shapeOrigins[connector.fromId];
+    if (!from || !fromOrigin) continue;
+    if (origin.axis === "h") connector.bend = { axis: "h", y: origin.y + (from.y - fromOrigin.y) };
+    else connector.bend = { axis: "v", x: origin.x + (from.x - fromOrigin.x) };
+  }
+}
+
 function cursorFor(point) {
   if (state.spaceDown) return "grab";
   if (state.format && state.format.armed && state.tool === "select") return "copy";
   if (state.tool === "connect" || (state.gesture && state.gesture.type === "connect")) return "crosshair";
+  if (state.gesture && state.gesture.type === "rewire") return "crosshair";
+  const wireHandle = hitConnectorHandle(point);
+  if (wireHandle) return wireHandle.kind === "bend" ? (wireHandle.axis === "v" ? "ew-resize" : "ns-resize") : "crosshair";
   const handle = hitHandle(point);
   if (handle === "nw" || handle === "se") return "nwse-resize";
   if (handle === "ne" || handle === "sw") return "nesw-resize";
@@ -2823,6 +3256,7 @@ function arrangeDiagram() {
     return;
   }
   const before = serialize();
+  for (const connector of state.doc.connectors) delete connector.bend;
   state.doc.shapes = body;
   layoutDiagram(state.doc);
   for (const lane of lanes) state.doc.shapes.unshift(lane);
@@ -2937,12 +3371,19 @@ function nudge(dx, dy) {
     if (!shape || shape.type !== "lane") continue;
     for (const inner of shapesInsideLane(shape)) ids.add(inner.id);
   }
+  const origins = {};
+  for (const id of ids) {
+    const shape = getShape(id);
+    origins[id] = { x: shape.x, y: shape.y };
+  }
+  const bendOrigins = movingBendOrigins(ids);
   const before = serialize();
   for (const id of ids) {
     const shape = getShape(id);
     shape.x = maybeSnap(shape.x + dx);
     shape.y = maybeSnap(shape.y + dy);
   }
+  applyBendShift(origins, bendOrigins);
   commitChange(before);
   render();
 }
@@ -3094,7 +3535,13 @@ function sanitizeShape(raw) {
     if (ink) shape.ink = ink;
     if (raw.noFill) shape.noFill = true;
     if (raw.noLine) shape.noLine = true;
+    if (raw.dashed) shape.dashed = true;
+    const weight = Number(raw.weight);
+    if (Number.isFinite(weight) && weight >= 0.75 && weight <= 8 && Math.abs(weight - 1.5) > 0.2) {
+      shape.weight = Math.round(weight * 10) / 10;
+    }
     copyTextLayout(shape, raw);
+    copyPicture(shape, raw);
   }
   bumpId(shape.id);
   return shape;
@@ -3113,7 +3560,11 @@ function sanitizeConnector(raw, ids) {
   if (knownEnds(raw.ends)) connector.ends = raw.ends;
   const color = laneHex(raw.color);
   if (color && color !== CONNECTOR_INK) connector.color = color;
+  const ink = laneHex(raw.ink);
+  if (ink && ink !== CONNECTOR_INK) connector.ink = ink;
   if (raw.dashed) connector.dashed = true;
+  const bend = sanitizeBend(raw.bend);
+  if (bend) connector.bend = bend;
   if (!ids.has(connector.fromId) || !ids.has(connector.toId)) return null;
   if (connector.fromId === connector.toId) return null;
   if (!knownPort(connector.fromPort) || !knownPort(connector.toPort)) return null;
@@ -3156,12 +3607,18 @@ function openText(text) {
     data = JSON.parse(String(text).replace(/^\uFEFF/, ""));
   } catch (error) {
     setStatus(ui("bad-file"));
-    return;
+    return false;
   }
-  const pages = pagesFromFile(data);
+  let pages;
+  try {
+    pages = pagesFromFile(data);
+  } catch (error) {
+    setStatus(ui("bad-file"));
+    return false;
+  }
   if (!pages) {
     setStatus(ui("bad-file"));
-    return;
+    return false;
   }
   closeEditor(false);
   const before = serialize();
@@ -3172,6 +3629,7 @@ function openText(text) {
   hideConfirm();
   setStatus(ui("opened"));
   render();
+  return true;
 }
 
 function download(name, body, type) {
@@ -3349,7 +3807,13 @@ function foreignPage(result) {
       if (ink) shape.ink = ink;
       if (raw.noFill) shape.noFill = true;
       if (raw.noLine) shape.noLine = true;
+      if (raw.dashed) shape.dashed = true;
+      const weight = Number(raw.weight);
+      if (Number.isFinite(weight) && weight >= 0.75 && weight <= 8 && Math.abs(weight - 1.5) > 0.2) {
+        shape.weight = Math.round(weight * 10) / 10;
+      }
       copyTextLayout(shape, raw);
+      copyPicture(shape, raw);
     }
     return shape;
   });
@@ -3407,6 +3871,8 @@ function foreignPage(result) {
       text: raw.text || "",
     };
     if (raw.color && raw.color !== CONNECTOR_INK) connector.color = raw.color;
+    const ink = laneHex(raw.ink);
+    if (ink && ink !== CONNECTOR_INK) connector.ink = ink;
     if (raw.dashed) connector.dashed = true;
     if (knownEnds(raw.ends)) connector.ends = raw.ends;
     else if (madeJoint) connector.ends = "none";
@@ -3441,10 +3907,72 @@ function openForeignVisio(result) {
   openForeignSheets(sheets);
 }
 
+function dataUrlBytes(href) {
+  const match = String(href || "").match(/^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+  try {
+    const binary = atob(match[1]);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch (error) {
+    return null;
+  }
+}
+
+function pngBytesFromHref(href) {
+  const bytes = dataUrlBytes(href);
+  if (!bytes) return Promise.resolve(null);
+  if (bytes[0] === 0x89) return Promise.resolve(bytes);
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, image.naturalWidth);
+        canvas.height = Math.max(1, image.naturalHeight);
+        const context = canvas.getContext("2d");
+        if (!context) {
+          resolve(null);
+          return;
+        }
+        context.drawImage(image, 0, 0);
+        canvas.toBlob(async (blob) => {
+          try {
+            resolve(blob ? new Uint8Array(await blob.arrayBuffer()) : null);
+          } catch (error) {
+            resolve(null);
+          }
+        }, "image/png");
+      } catch (error) {
+        resolve(null);
+      }
+    };
+    image.onerror = () => resolve(null);
+    image.src = href;
+  });
+}
+
 async function importVisio(buffer) {
-  const result = await window.MisioVisio.read(buffer);
-  if (result.misio) openText(result.misio);
-  else openForeignVisio(result);
+  let result;
+  try {
+    result = await window.MisioVisio.read(buffer);
+  } catch (error) {
+    setStatus(ui("bad-visio"));
+    reportClientError(error && error.message, "import-visio");
+    return;
+  }
+  try {
+    if (result.misio) {
+      if (!openText(result.misio)) return;
+    } else {
+      openForeignVisio(result);
+    }
+  } catch (error) {
+    setStatus(ui("bad-visio"));
+    reportClientError(error && error.message, "import-visio");
+    return;
+  }
   setStatus(ui(result.pages > 1 ? "opened-visio-page" : "opened-visio", { n: result.pages }));
   noteUse("import-visio");
 }
@@ -3466,6 +3994,11 @@ async function exportVisio(options) {
       state.doc = page;
       const images = {};
       for (const shape of page.shapes) {
+        if (shape.image) {
+          const png = await pngBytesFromHref(shape.image);
+          if (png) images[String(shape.id)] = png;
+          continue;
+        }
         if (shape.type === "legend" || symbolPack(shape.type) || shape.symbol) {
           const png = await rasterShape(shape);
           if (png) images[String(shape.id)] = png;
@@ -3485,11 +4018,16 @@ async function exportVisio(options) {
           ...connector,
           ends: connectorEnds(connector),
           color: connector.color || CONNECTOR_INK,
+          ink: laneHex(connector.ink) || "",
           dashed: Boolean(connector.dashed),
           points: connectorPoints(connector) || [],
         })).filter((connector) => connector.points.length >= 2),
       });
     }
+  } catch (error) {
+    setStatus(ui("bad-visio"));
+    reportClientError(error && error.message, "export-visio");
+    return null;
   } finally {
     state.doc = savedDoc;
     state.page = savedPage;
@@ -3499,6 +4037,7 @@ async function exportVisio(options) {
     bytes = window.MisioVisio.write({ json: serialize(), sheets }, { embed });
   } catch (error) {
     setStatus(ui("bad-visio"));
+    reportClientError(error && error.message, "export-visio");
     return null;
   }
   if (!saveFile) return bytes;
@@ -3629,7 +4168,14 @@ function exportSvg() {
     setStatus(ui("export-none"));
     return;
   }
-  const body = pages.length > 1 ? exportSvgDocument(pages) : exportSvgString(pages[0]);
+  let body;
+  try {
+    body = pages.length > 1 ? exportSvgDocument(pages) : exportSvgString(pages[0]);
+  } catch (error) {
+    setStatus(ui("export-failed"));
+    reportClientError(error && error.message, "export-svg");
+    return;
+  }
   download("misio.svg", body, "image/svg+xml");
   setStatus(ui(pages.length > 1 ? "exported-svg-pages" : "exported-svg", { n: pages.length }));
   noteUse("export-svg");
@@ -3656,6 +4202,10 @@ function modifierHeld(event) {
 
 function wantsTextEdit(event, target) {
   if (modifierHeld(event)) return false;
+  if (target && target.kind === "shape") {
+    const shape = getShape(target.id);
+    if (shape && shape.type === "offpage") return false;
+  }
   if (!target) {
     lastEditPress = null;
     return false;
@@ -3750,6 +4300,35 @@ function onPointerDown(event) {
     wrap.setPointerCapture(event.pointerId);
     return;
   }
+  const wireHandle = state.tool === "select" ? hitConnectorHandle(world) : null;
+  if (wireHandle && (wireHandle.kind === "from" || wireHandle.kind === "to")) {
+    const connector = selectedConnector();
+    state.gesture = {
+      type: "rewire",
+      id: connector.id,
+      end: wireHandle.kind,
+      pointer: world,
+      before: serialize(),
+    };
+    wrap.setPointerCapture(event.pointerId);
+    render();
+    return;
+  }
+  if (wireHandle && wireHandle.kind === "bend") {
+    const connector = selectedConnector();
+    state.selection = { kind: "connector", id: connector.id };
+    state.gesture = {
+      type: "bend",
+      id: connector.id,
+      axis: wireHandle.axis,
+      pointer: { x: event.clientX, y: event.clientY },
+      pointerId: event.pointerId,
+      before: serialize(),
+      armed: false,
+    };
+    render();
+    return;
+  }
   const port = hitPort(world);
   if (port && state.tool === "select" && !modifierHeld(event)) {
     state.gesture = { type: "connect", fromId: port.id, fromPort: port.port, pointer: world, before: serialize() };
@@ -3759,6 +4338,23 @@ function onPointerDown(event) {
     return;
   }
   if (state.tool === "select") {
+    const pictureFront = Boolean(state.doc.background && state.doc.background.front);
+    if (pictureFront && hitBackground(world) && !modifierHeld(event)) {
+      const background = state.doc.background;
+      state.selection = { kind: "background" };
+      state.gesture = {
+        type: "move",
+        background: true,
+        origins: { background: { x: background.x, y: background.y } },
+        start: { x: world.x, y: world.y },
+        pointer: { x: event.clientX, y: event.clientY },
+        pointerId: event.pointerId,
+        before: serialize(),
+        armed: false,
+      };
+      render();
+      return;
+    }
     const shape = hitShape(world);
     if (shape) {
       if (modifierHeld(event) && shape.type === "lane") {
@@ -3797,6 +4393,7 @@ function onPointerDown(event) {
         type: "move",
         id: shape.id,
         origins,
+        bendOrigins: movingBendOrigins(moving),
         start: { x: world.x, y: world.y },
         pointer: { x: event.clientX, y: event.clientY },
         pointerId: event.pointerId,
@@ -3809,7 +4406,15 @@ function onPointerDown(event) {
     const connector = hitConnector(world);
     if (connector) {
       state.selection = { kind: "connector", id: connector.id };
-      state.gesture = null;
+      state.gesture = {
+        type: "bend",
+        id: connector.id,
+        axis: wireHandle && wireHandle.kind === "bend" ? wireHandle.axis : segmentAxis(connector, world),
+        pointer: { x: event.clientX, y: event.clientY },
+        pointerId: event.pointerId,
+        before: serialize(),
+        armed: false,
+      };
       render();
       return;
     }
@@ -3902,6 +4507,7 @@ function onPointerMove(event) {
       shape.x = maybeSnap(origin.x + dx);
       shape.y = maybeSnap(origin.y + dy);
     }
+    applyBendShift(gesture.origins, gesture.bendOrigins);
     render();
     return;
   }
@@ -3910,6 +4516,28 @@ function onPointerMove(event) {
     if (!shape) return;
     shape.origin = gesture.origin;
     resizeShape(shape, gesture.corner, world);
+    render();
+    return;
+  }
+  if (gesture.type === "bend") {
+    if (!gesture.armed) {
+      const dx = event.clientX - gesture.pointer.x;
+      const dy = event.clientY - gesture.pointer.y;
+      if (dx * dx + dy * dy < 16) return;
+      gesture.armed = true;
+      wrap.setPointerCapture(gesture.pointerId);
+    }
+    const connector = getConnector(gesture.id);
+    if (connector) setBend(connector, gesture.axis, world);
+    render();
+    return;
+  }
+  if (gesture.type === "rewire") {
+    gesture.pointer = world;
+    const connector = getConnector(gesture.id);
+    const otherId = connector ? (gesture.end === "from" ? connector.toId : connector.fromId) : "";
+    const port = connector ? portTarget(world, otherId) : null;
+    state.hover = port ? { kind: "port", id: port.id, port: port.port } : null;
     render();
     return;
   }
@@ -4081,6 +4709,28 @@ function finishGesture() {
         ? gesture.base.filter((id) => id !== gesture.laneId)
         : gesture.base.concat(gesture.laneId);
       selectShapes(ids);
+    }
+  } else if (gesture.type === "bend") {
+    if (gesture.armed) {
+      const connector = getConnector(gesture.id);
+      if (connector && bendIsAutomatic(connector)) delete connector.bend;
+      if (commitChange(gesture.before)) setStatus(ui("bend-set"));
+    }
+  } else if (gesture.type === "rewire") {
+    const connector = getConnector(gesture.id);
+    if (connector) {
+      const otherId = gesture.end === "from" ? connector.toId : connector.fromId;
+      const target = resolveTarget(otherId, gesture.pointer);
+      if (target && target.id !== otherId) {
+        if (gesture.end === "from") {
+          connector.fromId = target.id;
+          connector.fromPort = target.port;
+        } else {
+          connector.toId = target.id;
+          connector.toPort = target.port;
+        }
+        if (commitChange(gesture.before)) setStatus(ui("rewired"));
+      } else setStatus(ui("rewire-none"));
     }
   } else if (gesture.type === "connect" && !nativePortDrag) {
     const target = resolveTarget(gesture.fromId, gesture.pointer);
@@ -4265,7 +4915,13 @@ function stampCopies(records, dx, dy) {
       if (ink) shape.ink = ink;
       if (raw.noFill) shape.noFill = true;
       if (raw.noLine) shape.noLine = true;
+      if (raw.dashed) shape.dashed = true;
+      const weight = Number(raw.weight);
+      if (Number.isFinite(weight) && weight >= 0.75 && weight <= 8 && Math.abs(weight - 1.5) > 0.2) {
+        shape.weight = Math.round(weight * 10) / 10;
+      }
       copyTextLayout(shape, raw);
+      copyPicture(shape, raw);
     }
     if (shapeAngle(raw)) shape.rotation = shapeAngle(raw);
     if (raw.symbol) {
@@ -4291,7 +4947,15 @@ function stampCopies(records, dx, dy) {
     if (knownEnds(raw.ends)) connector.ends = raw.ends;
     const color = laneHex(raw.color);
     if (color && color !== CONNECTOR_INK) connector.color = color;
+    const ink = laneHex(raw.ink);
+    if (ink && ink !== CONNECTOR_INK) connector.ink = ink;
     if (raw.dashed) connector.dashed = true;
+    const bend = sanitizeBend(raw.bend);
+    if (bend) {
+      connector.bend = bend.axis === "h"
+        ? { axis: "h", y: bend.y + dy }
+        : { axis: "v", x: bend.x + dx };
+    }
     state.doc.connectors.push(connector);
   }
   selectShapes(ids);
@@ -4330,6 +4994,7 @@ function captureFormat() {
       kind: "connector",
       sourceId: connector.id,
       color: laneHex(connector.color) || "",
+      ink: laneHex(connector.ink) || "",
       dashed: Boolean(connector.dashed),
       ends: knownEnds(connector.ends) ? connector.ends : "",
     };
@@ -4348,6 +5013,8 @@ function captureFormat() {
     ink: laneHex(shape.ink) || "",
     noFill: Boolean(shape.noFill),
     noLine: Boolean(shape.noLine),
+    dashed: Boolean(shape.dashed),
+    weight: shape.weight === 1 || shape.weight === 3 ? shape.weight : 0,
     fontSize: Number(shape.fontSize) >= 8 ? Math.round(Number(shape.fontSize)) : 0,
     valign: shape.valign === "top" || shape.valign === "bottom" ? shape.valign : "",
     halign: shape.halign === "left" || shape.halign === "right" ? shape.halign : "",
@@ -4367,6 +5034,7 @@ function applyFormatToConnector(connector, format) {
   let changed = false;
   if (format.kind === "connector") {
     changed = assignColor(connector, "color", format.color) || changed;
+    changed = assignColor(connector, "ink", format.ink && format.ink !== CONNECTOR_INK ? format.ink : "") || changed;
     changed = assignFlag(connector, "dashed", format.dashed) || changed;
     if (format.ends) {
       if (connector.ends !== format.ends) {
@@ -4425,6 +5093,7 @@ function applyFormatToShape(shape, format) {
         changed = true;
       }
     }
+    if (format.kind === "connector") changed = assignFlag(shape, "dashed", Boolean(format.dashed)) || changed;
     return changed;
   }
   let changed = assignColor(shape, "fill", format.fill);
@@ -4432,11 +5101,27 @@ function applyFormatToShape(shape, format) {
   changed = assignColor(shape, "ink", format.ink) || changed;
   changed = assignFlag(shape, "noFill", format.noFill) || changed;
   changed = assignFlag(shape, "noLine", format.noLine) || changed;
+  changed = applyStrokeStyle(shape, format) || changed;
   changed = applyTextLayout(shape, format) || changed;
   if (shape.type === "text" && Boolean(shape.bare) !== Boolean(format.noFill)) {
     shape.bare = Boolean(format.noFill);
     changed = true;
   }
+  return changed;
+}
+
+function applyStrokeStyle(shape, format) {
+  let changed = false;
+  if (format.weight === 1 || format.weight === 3) {
+    if (shape.weight !== format.weight) {
+      shape.weight = format.weight;
+      changed = true;
+    }
+  } else if (shape.weight) {
+    delete shape.weight;
+    changed = true;
+  }
+  changed = assignFlag(shape, "dashed", Boolean(format.dashed)) || changed;
   return changed;
 }
 
@@ -4564,7 +5249,7 @@ function rotateSelection(clockwise) {
   setStatus(ui(clockwise ? "rotate-cw" : "rotate-ccw"));
 }
 
-function alignLeft() {
+function alignSelection(edge) {
   const shapes = selectedShapeIds().map(getShape).filter(Boolean);
   if (shapes.length < 2) {
     setStatus(ui("align-none"));
@@ -4572,10 +5257,172 @@ function alignLeft() {
   }
   const before = serialize();
   const left = Math.min(...shapes.map((shape) => shape.x));
-  for (const shape of shapes) shape.x = left;
+  const right = Math.max(...shapes.map((shape) => shape.x + shape.w));
+  const top = Math.min(...shapes.map((shape) => shape.y));
+  const bottom = Math.max(...shapes.map((shape) => shape.y + shape.h));
+  const midX = (left + right) / 2;
+  const midY = (top + bottom) / 2;
+  for (const shape of shapes) {
+    if (edge === "left") shape.x = left;
+    else if (edge === "right") shape.x = right - shape.w;
+    else if (edge === "center") shape.x = midX - shape.w / 2;
+    else if (edge === "top") shape.y = top;
+    else if (edge === "bottom") shape.y = bottom - shape.h;
+    else if (edge === "middle") shape.y = midY - shape.h / 2;
+  }
   commitChange(before);
   render();
-  setStatus(ui("aligned"));
+  setStatus(ui("aligned-" + edge));
+}
+
+function matchSize(axis) {
+  const shapes = selectedShapeIds().map(getShape).filter((shape) => shape && shape.type !== "legend");
+  if (shapes.length < 2) {
+    setStatus(ui("size-none"));
+    return;
+  }
+  const reference = shapes[shapes.length - 1];
+  const before = serialize();
+  for (const shape of shapes) {
+    const min = shape.type === "lane" ? laneMin(shape) : { w: MIN_SIZE, h: shape.type === "bus" ? 20 : MIN_SIZE };
+    if (axis === "w") shape.w = Math.max(min.w, reference.w);
+    else shape.h = Math.max(min.h, reference.h);
+  }
+  commitChange(before);
+  render();
+  setStatus(ui(axis === "w" ? "sized-width" : "sized-height"));
+}
+
+function restack(mode) {
+  const backgroundSelected = state.selection && state.selection.kind === "background" && state.doc.background;
+  if (backgroundSelected && !selectedShapeIds().length) {
+    const before = serialize();
+    const front = mode === "forward" || mode === "front";
+    if (front) state.doc.background.front = true;
+    else delete state.doc.background.front;
+    commitChange(before);
+    render();
+    setStatus(ui(front ? "order-fronted" : "order-backed"));
+    return;
+  }
+  const ids = new Set(selectedShapeIds().filter((id) => {
+    const shape = getShape(id);
+    return shape && shape.type !== "lane";
+  }));
+  if (!ids.size) {
+    setStatus(ui("order-none"));
+    return;
+  }
+  const before = serialize();
+  const shapes = state.doc.shapes;
+  const slots = [];
+  for (let index = 0; index < shapes.length; index += 1) {
+    if (shapes[index].type !== "lane") slots.push(index);
+  }
+  let order = slots.map((index) => shapes[index]);
+  if (mode === "front") {
+    order = order.filter((shape) => !ids.has(shape.id)).concat(order.filter((shape) => ids.has(shape.id)));
+  } else if (mode === "back") {
+    order = order.filter((shape) => ids.has(shape.id)).concat(order.filter((shape) => !ids.has(shape.id)));
+  } else if (mode === "forward") {
+    for (let index = order.length - 2; index >= 0; index -= 1) {
+      if (ids.has(order[index].id) && !ids.has(order[index + 1].id)) {
+        const swap = order[index];
+        order[index] = order[index + 1];
+        order[index + 1] = swap;
+      }
+    }
+  } else {
+    for (let index = 1; index < order.length; index += 1) {
+      if (ids.has(order[index].id) && !ids.has(order[index - 1].id)) {
+        const swap = order[index];
+        order[index] = order[index - 1];
+        order[index - 1] = swap;
+      }
+    }
+  }
+  slots.forEach((slot, index) => {
+    shapes[slot] = order[index];
+  });
+  commitChange(before);
+  render();
+  const status = {
+    forward: "order-forwarded",
+    backward: "order-backwarded",
+    front: "order-fronted",
+    back: "order-backed",
+  };
+  setStatus(ui(status[mode] || "order-forwarded"));
+}
+
+let findCursor = -1;
+
+function findMatches(query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return [];
+  const matches = [];
+  state.pages.forEach((page, pageIndex) => {
+    for (const shape of page.shapes) {
+      if (String(shape.text || "").toLowerCase().includes(needle)) {
+        matches.push({ page: pageIndex, kind: "shape", id: shape.id });
+      }
+    }
+    for (const connector of page.connectors) {
+      if (String(connector.text || "").toLowerCase().includes(needle)) {
+        matches.push({ page: pageIndex, kind: "connector", id: connector.id });
+      }
+    }
+  });
+  return matches;
+}
+
+function revealPoint(x, y) {
+  const rect = svg.getBoundingClientRect();
+  const sx = state.view.x + x * state.view.scale;
+  const sy = state.view.y + y * state.view.scale;
+  const margin = 48;
+  if (sx < margin || sy < margin || sx > rect.width - margin || sy > rect.height - margin) {
+    state.view.x = rect.width / 2 - x * state.view.scale;
+    state.view.y = rect.height / 2 - y * state.view.scale;
+  }
+}
+
+function jumpToMatch(step) {
+  const input = document.getElementById("find-text");
+  const query = input ? input.value : "";
+  if (!String(query).trim()) {
+    findCursor = -1;
+    setStatus(ui("find-empty"));
+    return;
+  }
+  const matches = findMatches(query);
+  if (!matches.length) {
+    findCursor = -1;
+    setStatus(ui("find-none"));
+    return;
+  }
+  if (findCursor < 0) findCursor = step < 0 ? matches.length - 1 : 0;
+  else findCursor = (findCursor + step + matches.length) % matches.length;
+  const match = matches[findCursor];
+  if (match.page !== state.page) showPage(match.page);
+  let point = { x: 0, y: 0 };
+  if (match.kind === "shape") {
+    selectShapes([match.id]);
+    const shape = getShape(match.id);
+    if (shape) point = shapeCenter(shape);
+  } else {
+    state.selection = { kind: "connector", id: match.id };
+    const connector = getConnector(match.id);
+    const points = connector ? connectorPoints(connector) : null;
+    point = points && points.length ? midpoint(points) : point;
+  }
+  revealPoint(point.x, point.y);
+  render();
+  setStatus(ui("find-hit", { n: findCursor + 1, total: matches.length }));
+}
+
+function alignLeft() {
+  alignSelection("left");
 }
 
 function spaceEven() {
@@ -4608,6 +5455,14 @@ function spaceEven() {
   setStatus(horizontal ? ui("spaced-across") : ui("spaced-down"));
 }
 
+function dropDraft() {
+  try {
+    localStorage.removeItem("misio-draft");
+  } catch (error) {
+    // The page still opens when storage cannot be changed.
+  }
+}
+
 function persistDraft() {
   try {
     const empty = state.pages.every((page) => !page.shapes.length && !page.connectors.length && !page.background);
@@ -4636,16 +5491,41 @@ function restoreDraft() {
   try {
     data = JSON.parse(raw);
   } catch (error) {
+    dropDraft();
+    setStatus(ui("bad-file"));
     return;
   }
-  if (!data || typeof data.text !== "string") return;
-  openText(data.text);
+  if (!data || typeof data.text !== "string") {
+    dropDraft();
+    setStatus(ui("bad-file"));
+    return;
+  }
+  try {
+    if (!openText(data.text)) {
+      dropDraft();
+      return;
+    }
+  } catch (error) {
+    dropDraft();
+    setStatus(ui("bad-file"));
+    reportClientError(error && error.message, "restore-draft");
+    return;
+  }
   state.past = [];
   state.future = [];
   if (typeof data.saved === "string") state.savedSnapshot = data.saved;
   persistDraft();
   updateChrome();
   setStatus(ui("restored"));
+}
+
+function snapshotOf(text) {
+  try {
+    const data = JSON.parse(text);
+    return data && typeof data === "object" ? data : null;
+  } catch (error) {
+    return null;
+  }
 }
 
 function escapeHtml(value) {
@@ -4673,13 +5553,18 @@ function exportPdf() {
     frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
     document.body.appendChild(frame);
   }
+  const doc = frame.contentDocument;
+  if (!doc) {
+    setStatus(ui("pdf-failed"));
+    return;
+  }
+  try {
   const sections = pages.map((page, index) => {
     const title = escapeHtml(exportHeading(page, index));
     const svg = exportSvgString(page).replace(/^<\?xml[^>]*>\s*/, "");
     const last = index === pages.length - 1 ? " sheet-last" : "";
     return `<section class="sheet${last}"><h1>${title}</h1>${svg}</section>`;
   }).join("");
-  const doc = frame.contentDocument;
   doc.open();
   doc.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Misio</title><style>
     @page { size: A3 landscape; margin: 12mm; }
@@ -4690,6 +5575,11 @@ function exportPdf() {
     svg { width: 100%; height: auto; max-height: 250mm; }
   </style></head><body>${sections}<` + `script>window.addEventListener("load", function () { window.print(); });<` + `/script></body></html>`);
   doc.close();
+  } catch (error) {
+    setStatus(ui("pdf-failed"));
+    reportClientError(error && error.message, "export-pdf");
+    return;
+  }
   setStatus(ui("pdf-ready"));
   noteUse("export-pdf");
   window.setTimeout(() => {
@@ -4795,6 +5685,13 @@ function onKeyDown(event) {
     saveDoc();
     return;
   }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && !event.shiftKey) {
+    event.preventDefault();
+    const input = document.getElementById("find-text");
+    input.focus();
+    input.select();
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "l") {
     event.preventDefault();
     arrangeDiagram();
@@ -4844,6 +5741,11 @@ function onKeyDown(event) {
   }
   if (isTypingTarget(event.target)) {
     if (event.code === "Space") state.spaceDown = false;
+    return;
+  }
+  if (event.key === "F3") {
+    event.preventDefault();
+    jumpToMatch(event.shiftKey ? -1 : 1);
     return;
   }
   if (event.code === "Space") {
@@ -4905,6 +5807,7 @@ function onDoubleClick(event) {
   const world = clientToWorld(event.clientX, event.clientY);
   const shape = hitShape(world);
   if (shape) {
+    if (shape.type === "offpage" && jumpFromOffpage(shape)) return;
     openEditor("shape", shape.id);
     return;
   }
@@ -4916,7 +5819,18 @@ selectButton.addEventListener("click", () => setTool("select"));
 connectButton.addEventListener("click", () => setTool("connect"));
 busButton.addEventListener("click", () => setTool("bus"));
 endsSelect.addEventListener("change", () => applyConnectorEnds(endsSelect.value));
-document.getElementById("align-left").addEventListener("click", alignLeft);
+document.getElementById("align-left").addEventListener("click", () => alignSelection("left"));
+document.getElementById("align-center").addEventListener("click", () => alignSelection("center"));
+document.getElementById("align-right").addEventListener("click", () => alignSelection("right"));
+document.getElementById("align-top").addEventListener("click", () => alignSelection("top"));
+document.getElementById("align-middle").addEventListener("click", () => alignSelection("middle"));
+document.getElementById("align-bottom").addEventListener("click", () => alignSelection("bottom"));
+document.getElementById("same-width").addEventListener("click", () => matchSize("w"));
+document.getElementById("same-height").addEventListener("click", () => matchSize("h"));
+document.getElementById("order-forward").addEventListener("click", () => restack("forward"));
+document.getElementById("order-backward").addEventListener("click", () => restack("backward"));
+document.getElementById("order-front").addEventListener("click", () => restack("front"));
+document.getElementById("order-back").addEventListener("click", () => restack("back"));
 document.getElementById("space-even").addEventListener("click", spaceEven);
 document.getElementById("snap").addEventListener("click", () => setSnap(!state.snap, true));
 document.getElementById("rotate").addEventListener("click", (event) => rotateSelection(!event.shiftKey));
@@ -5034,6 +5948,30 @@ connectorColorInput.addEventListener("input", () => {
 });
 connectorColorInput.addEventListener("change", finishConnectorColor);
 connectorColorInput.addEventListener("blur", finishConnectorColor);
+for (const swatch of connectorInkSwatches) {
+  swatch.addEventListener("click", () => {
+    const before = serialize();
+    if (!paintSelectedConnectorInk(swatch.dataset.color)) return;
+    commitChange(before);
+    render();
+    setStatus(ui("connector-labeled"));
+  });
+}
+function finishConnectorInk() {
+  if (colorBefore == null) return;
+  const before = colorBefore;
+  colorBefore = null;
+  if (commitChange(before)) setStatus(ui("connector-labeled"));
+  else updateChrome();
+}
+if (connectorInkInput) {
+  connectorInkInput.addEventListener("input", () => {
+    if (colorBefore == null) colorBefore = serialize();
+    if (paintSelectedConnectorInk(connectorInkInput.value)) render();
+  });
+  connectorInkInput.addEventListener("change", finishConnectorInk);
+  connectorInkInput.addEventListener("blur", finishConnectorInk);
+}
 for (const swatch of shapeSwatches) {
   swatch.addEventListener("click", () => {
     const before = serialize();
@@ -5078,6 +6016,39 @@ shapeLineInput.addEventListener("input", () => {
 });
 shapeLineInput.addEventListener("change", finishShapeLine);
 shapeLineInput.addEventListener("blur", finishShapeLine);
+for (const step of document.querySelectorAll(".stroke-step")) {
+  step.addEventListener("click", () => {
+    const before = serialize();
+    if (!paintSelectedShapeWeight(step.dataset.weight)) return;
+    commitChange(before);
+    render();
+    setStatus(ui("stroke-set"));
+  });
+}
+document.getElementById("shape-dash").addEventListener("click", () => {
+  const shapes = selectedColorShapes();
+  if (!shapes.length) return;
+  const before = serialize();
+  const enable = toggleSelectedShapeDash();
+  if (!commitChange(before)) return;
+  render();
+  setStatus(ui(enable ? "dash-on" : "dash-off"));
+});
+const findInput = document.getElementById("find-text");
+findInput.addEventListener("input", () => {
+  findCursor = -1;
+});
+findInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    jumpToMatch(event.shiftKey ? -1 : 1);
+  } else if (event.key === "F3") {
+    event.preventDefault();
+    jumpToMatch(event.shiftKey ? -1 : 1);
+  }
+});
+document.getElementById("find-next").addEventListener("click", () => jumpToMatch(1));
+document.getElementById("find-prev").addEventListener("click", () => jumpToMatch(-1));
 for (const swatch of textSwatches) {
   swatch.addEventListener("click", () => {
     const before = serialize();
@@ -5291,8 +6262,8 @@ wrap.addEventListener("pointercancel", (event) => {
   editOnUp = null;
   const gesture = state.gesture;
   if (gesture && gesture.background && state.doc.background) {
-    const snapshot = JSON.parse(gesture.before);
-    state.doc.background = sanitizeBackground(snapshot.background);
+    const snapshot = snapshotOf(gesture.before);
+    if (snapshot) state.doc.background = sanitizeBackground(snapshot.background);
   } else if (gesture && (gesture.type === "move" || gesture.type === "resize")) {
     const shape = getShape(gesture.id);
     if (shape && gesture.type === "resize") {
@@ -5303,12 +6274,25 @@ wrap.addEventListener("pointercancel", (event) => {
       delete shape.origin;
     }
     if (shape && gesture.type === "move") {
-      const snapshot = JSON.parse(gesture.before);
-      const original = snapshot.shapes.find((item) => item.id === shape.id);
+      const snapshot = snapshotOf(gesture.before);
+      const original = snapshot && snapshot.shapes.find((item) => item.id === shape.id);
       if (original) {
         shape.x = original.x;
         shape.y = original.y;
       }
+    }
+  } else if (gesture && (gesture.type === "bend" || gesture.type === "rewire")) {
+    const snapshot = snapshotOf(gesture.before);
+    const original = snapshot && (snapshot.connectors || []).find((item) => String(item.id) === String(gesture.id));
+    const connector = getConnector(gesture.id);
+    if (connector && original) {
+      connector.fromId = String(original.fromId);
+      connector.fromPort = original.fromPort;
+      connector.toId = String(original.toId);
+      connector.toPort = original.toPort;
+      const bend = sanitizeBend(original.bend);
+      if (bend) connector.bend = bend;
+      else delete connector.bend;
     }
   }
   state.gesture = null;

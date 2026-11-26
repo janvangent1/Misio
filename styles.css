@@ -206,6 +206,7 @@ button[aria-pressed="true"] {
 
 .lane-swatch,
 .connector-swatch,
+.connector-ink,
 .shape-swatch,
 .line-swatch,
 .text-swatch {
@@ -217,6 +218,7 @@ button[aria-pressed="true"] {
 
 .lane-swatch[aria-pressed="true"],
 .connector-swatch[aria-pressed="true"],
+.connector-ink[aria-pressed="true"],
 .shape-swatch[aria-pressed="true"],
 .line-swatch[aria-pressed="true"],
 .text-swatch[aria-pressed="true"] {
@@ -224,8 +226,19 @@ button[aria-pressed="true"] {
   outline-offset: 1px;
 }
 
+#find-text {
+  width: 148px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
 #lane-color,
 #connector-color,
+#connector-ink,
 #shape-fill,
 #shape-line,
 #shape-ink {
@@ -692,6 +705,7 @@ button[aria-pressed="true"] {
 
 .page-tab-name,
 .page-tab-add,
+.page-tab-copy,
 .page-tab-close,
 .page-tab-rename {
   border: none;
@@ -718,10 +732,17 @@ button[aria-pressed="true"] {
   background: var(--canvas);
 }
 
-.page-tab-add {
+.page-tab-add,
+.page-tab-copy {
   padding: 6px 10px;
   font-size: 16px;
   line-height: 1;
+}
+
+.page-tab-copy .icon {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 .page-tab-rename {
