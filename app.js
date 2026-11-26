@@ -61,6 +61,7 @@ const zoomLabel = document.getElementById("zoom-label");
 const undoButton = document.getElementById("undo");
 const redoButton = document.getElementById("redo");
 const saveButton = document.getElementById("save-doc");
+const formatButton = document.getElementById("format");
 const selectButton = document.getElementById("tool-select");
 const connectButton = document.getElementById("tool-connect");
 const busButton = document.getElementById("tool-bus");
@@ -72,12 +73,22 @@ const laneSwatches = [...document.querySelectorAll(".lane-swatch")];
 const connectorColorWrap = document.getElementById("connector-color-wrap");
 const connectorColorInput = document.getElementById("connector-color");
 const connectorSwatches = [...document.querySelectorAll(".connector-swatch")];
+const shapeColorWrap = document.getElementById("shape-color-wrap");
+const shapeFillInput = document.getElementById("shape-fill");
+const shapeLineInput = document.getElementById("shape-line");
+const shapeInkInput = document.getElementById("shape-ink");
+const shapeSwatches = [...document.querySelectorAll(".shape-swatch")];
+const lineSwatches = [...document.querySelectorAll(".line-swatch")];
+const textSwatches = [...document.querySelectorAll(".text-swatch")];
 let colorBefore = null;
 
 const measureCtx = document.createElement("canvas").getContext("2d");
 
 const state = {
-  doc: { shapes: [], connectors: [] },
+  doc: { name: "Page 1", shapes: [], connectors: [], background: null },
+  pages: [],
+  page: 0,
+  renamingPage: -1,
   nextId: 1,
   selection: null,
   tool: "select",
@@ -93,7 +104,10 @@ const state = {
   snap: storedSnap(),
   connectorEnds: "auto",
   clipboard: null,
+  format: null,
 };
+state.doc.name = ui("page-name", { n: 1 });
+state.pages = [state.doc];
 
 let statusTimer = 0;
 let lastDownload = null;
@@ -199,6 +213,20 @@ function shapeRecord(shape) {
     if (symbol) record.symbol = symbol;
   }
   if (shapeAngle(shape)) record.rotation = shapeAngle(shape);
+  if (shape.type !== "lane") {
+    const fill = laneHex(shape.fill);
+    const line = laneHex(shape.line);
+    const ink = laneHex(shape.ink);
+    if (fill) record.fill = fill;
+    if (line) record.line = line;
+    if (ink) record.ink = ink;
+    if (shape.noFill) record.noFill = true;
+    if (shape.noLine) record.noLine = true;
+    if (shape.valign === "top" || shape.valign === "bottom") record.valign = shape.valign;
+    if (shape.halign === "left" || shape.halign === "right") record.halign = shape.halign;
+    if (Number(shape.fontSize) >= 8) record.fontSize = Math.round(Number(shape.fontSize));
+    if (Number(shape.radius) > 0) record.radius = Math.round(Number(shape.radius));
+  }
   return record;
 }
 
@@ -214,6 +242,7 @@ function connectorRecord(connector) {
   if (knownEnds(connector.ends)) record.ends = connector.ends;
   const color = laneHex(connector.color);
   if (color && color !== CONNECTOR_INK) record.color = color;
+  if (connector.dashed) record.dashed = true;
   return record;
 }
 
@@ -232,16 +261,40 @@ function sanitizeBackground(raw) {
   return background;
 }
 
-function serialize(doc = state.doc) {
+function pageTitle(name, n) {
+  const text = String(name || "").trim().slice(0, 80);
+  return text || ui("page-name", { n: n || 1 });
+}
+
+function blankPage(n) {
+  return { name: ui("page-name", { n: n || 1 }), shapes: [], connectors: [], background: null };
+}
+
+function pagePayload(page) {
+  const payload = {
+    name: pageTitle(page.name, 1),
+    shapes: (page.shapes || []).map(shapeRecord),
+    connectors: (page.connectors || []).map(connectorRecord),
+  };
+  const background = sanitizeBackground(page.background);
+  if (background) payload.background = background;
+  return payload;
+}
+
+function serialize() {
+  if (state.pages[state.page] !== state.doc) state.pages[state.page] = state.doc;
+  const pages = (state.pages.length ? state.pages : [state.doc]).map(pagePayload);
+  const active = pages[state.page] || pages[0];
   const payload = {
     app: "Misio",
     title: "Misio",
-    version: 1,
-    shapes: doc.shapes.map(shapeRecord),
-    connectors: doc.connectors.map(connectorRecord),
+    version: pages.length > 1 ? 2 : 1,
+    page: state.page,
+    pages,
+    shapes: active.shapes,
+    connectors: active.connectors,
   };
-  const background = sanitizeBackground(doc.background);
-  if (background) payload.background = background;
+  if (active.background) payload.background = active.background;
   return JSON.stringify(payload, null, 2);
 }
 
@@ -306,13 +359,32 @@ function commitChange(before) {
   return true;
 }
 
+function pageFromRecords(raw, index) {
+  return {
+    name: pageTitle(raw && raw.name, index || 1),
+    shapes: ((raw && raw.shapes) || []).map(shapeRecord),
+    connectors: ((raw && raw.connectors) || []).map(connectorRecord),
+    background: sanitizeBackground(raw && raw.background),
+  };
+}
+
+function installPages(pages, index) {
+  state.pages = pages.length ? pages : [blankPage(1)];
+  const next = Number.isInteger(index) ? index : 0;
+  state.page = Math.max(0, Math.min(next, state.pages.length - 1));
+  state.doc = state.pages[state.page];
+  state.selection = null;
+  state.renamingPage = -1;
+}
+
 function applySnapshot(snapshot) {
   const data = JSON.parse(snapshot);
-  state.doc = {
-    shapes: data.shapes.map(shapeRecord),
-    connectors: data.connectors.map(connectorRecord),
-    background: sanitizeBackground(data.background),
-  };
+  const selection = state.selection;
+  const pages = Array.isArray(data.pages) && data.pages.length
+    ? data.pages.map((page, index) => pageFromRecords(page, index + 1))
+    : [pageFromRecords(data, 1)];
+  installPages(pages, Number.isInteger(data.page) ? data.page : 0);
+  state.selection = selection;
   if (!state.selection) return;
   if (state.selection.kind === "background") {
     if (!state.doc.background) state.selection = null;
@@ -645,9 +717,11 @@ function labelMaxWidth(shape) {
 
 function labelLayout(shape) {
   const maxWidth = labelMaxWidth(shape);
-  let size = 15;
+  const preferred = Number(shape.fontSize);
+  let size = Number.isFinite(preferred) && preferred >= 8 ? Math.min(preferred, 64) : 15;
   let lines = wrapLines(shape.text, maxWidth, size);
-  while (size > 11 && lines.length * size * 1.25 > shape.h - 12) {
+  const floor = Number.isFinite(preferred) && preferred > 15 ? 13 : 11;
+  while (size > floor && lines.length * size * 1.25 > shape.h - 16) {
     size -= 1;
     lines = wrapLines(shape.text, maxWidth, size);
   }
@@ -689,7 +763,7 @@ function drawAreiLabel(parent, shape) {
     "dominant-baseline": caption ? "middle" : null,
     "font-family": "Segoe UI, Helvetica Neue, sans-serif",
     "font-size": size,
-    fill: "#1c1915",
+    fill: labelInk(shape),
   }, parent);
   lines.forEach((line, index) => {
     const tspan = el("tspan", { x: cx, dy: index === 0 ? 0 : lineHeight }, node);
@@ -712,34 +786,67 @@ function drawLabel(parent, shape) {
   if (!String(shape.text).trim()) return;
   const { lines, size } = labelLayout(shape);
   const lineHeight = size * 1.25;
-  const cx = shape.x + shape.w / 2;
-  const cy = shape.y + shape.h / 2;
+  const valign = shape.valign === "top" || shape.valign === "bottom" ? shape.valign : "middle";
+  const halign = shape.halign === "left" || shape.halign === "right" ? shape.halign : "center";
+  const pad = Math.max(8, Math.round(size * 0.4));
+  let x = shape.x + shape.w / 2;
+  let anchor = "middle";
+  if (halign === "left") {
+    x = shape.x + pad;
+    anchor = "start";
+  } else if (halign === "right") {
+    x = shape.x + shape.w - pad;
+    anchor = "end";
+  }
+  const block = (lines.length - 1) * lineHeight;
+  let y = shape.y + shape.h / 2 - block / 2;
+  let baseline = "middle";
+  if (valign === "top") {
+    y = shape.y + pad;
+    baseline = "hanging";
+  } else if (valign === "bottom") {
+    y = shape.y + shape.h - pad - block;
+    baseline = "hanging";
+  }
   const text = el("text", {
-    x: cx,
-    y: cy - ((lines.length - 1) * lineHeight) / 2,
-    "text-anchor": "middle",
-    "dominant-baseline": "middle",
+    x,
+    y,
+    "text-anchor": anchor,
+    "dominant-baseline": baseline,
     "font-family": "Segoe UI, Helvetica Neue, sans-serif",
     "font-size": size,
-    fill: "#1c1915",
+    fill: labelInk(shape),
   }, parent);
   lines.forEach((line, index) => {
-    const tspan = el("tspan", { x: cx, dy: index === 0 ? 0 : lineHeight }, text);
+    const tspan = el("tspan", { x, dy: index === 0 ? 0 : lineHeight }, text);
     tspan.textContent = line;
   });
-  keepTextUpright(text, cx, cy, shape.turn);
+  keepTextUpright(text, shape.x + shape.w / 2, shape.y + shape.h / 2, shape.turn);
 }
 
 let plainDraw = false;
 
 function shapePaint(shape) {
   const selected = !plainDraw && shapeIsSelected(shape);
+  const fill = laneHex(shape.fill);
+  const line = laneHex(shape.line);
+  const keepsLine = shape.type !== "lane" && shape.type !== "legend" && shape.type !== "bus";
+  let stroke = shape.noLine ? "none" : (line || "#1c1915");
+  if (selected && (!keepsLine || shape.noLine)) stroke = "#184e86";
   return {
-    fill: "#fffcf7",
-    stroke: selected ? "#184e86" : "#1c1915",
+    fill: shape.noFill ? "none" : (fill || "#fffcf7"),
+    stroke,
     sw: selected ? 2.25 : 1.5,
     selected,
   };
+}
+
+function labelInk(shape) {
+  const ink = laneHex(shape.ink);
+  if (ink) return ink;
+  const fill = laneHex(shape.fill);
+  if (fill) return laneInk(fill);
+  return "#1c1915";
 }
 
 function masterByType(type) {
@@ -856,6 +963,16 @@ const LANE_BODY = "#f4f7fb";
 const LANE_HEAD = "#e6eef6";
 const LANE_HEAD_SELECTED = "#d6e4f2";
 
+function copyTextLayout(shape, raw) {
+  if (!shape || !raw) return;
+  if (raw.valign === "top" || raw.valign === "bottom") shape.valign = raw.valign;
+  if (raw.halign === "left" || raw.halign === "right") shape.halign = raw.halign;
+  const size = Number(raw.fontSize);
+  if (Number.isFinite(size) && size >= 8 && size <= 96) shape.fontSize = Math.round(size);
+  const radius = Number(raw.radius);
+  if (Number.isFinite(radius) && radius > 0 && radius <= 240) shape.radius = Math.round(radius);
+}
+
 function laneHex(value) {
   const text = String(value || "").trim().toLowerCase();
   const match = text.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
@@ -893,6 +1010,87 @@ function laneFills(shape, selected) {
 
 function selectedLanes() {
   return selectedShapeIds().map(getShape).filter((shape) => shape && shape.type === "lane");
+}
+
+const SHAPE_PAPER = "#fffcf7";
+
+function selectedColorShapes() {
+  return selectedShapeIds()
+    .map(getShape)
+    .filter((shape) => shape && shape.type !== "lane" && shape.type !== "legend" && shape.type !== "bus");
+}
+
+function paintSelectedShapeFill(value) {
+  const shapes = selectedColorShapes();
+  if (!shapes.length) return false;
+  const color = laneHex(value);
+  const stored = color && color !== SHAPE_PAPER ? color : "";
+  let changed = false;
+  for (const shape of shapes) {
+    if (stored) {
+      if (shape.fill !== stored) {
+        shape.fill = stored;
+        changed = true;
+      }
+      if (shape.noFill) {
+        shape.noFill = false;
+        changed = true;
+      }
+      if (shape.type === "text" && shape.bare) {
+        shape.bare = false;
+        changed = true;
+      }
+    } else if (shape.fill) {
+      delete shape.fill;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+const SHAPE_LINE = "#1c1915";
+
+function paintSelectedShapeLine(value) {
+  const shapes = selectedColorShapes();
+  if (!shapes.length) return false;
+  const color = laneHex(value);
+  const stored = color && color !== SHAPE_LINE ? color : "";
+  let changed = false;
+  for (const shape of shapes) {
+    if (stored) {
+      if (shape.line !== stored) {
+        shape.line = stored;
+        changed = true;
+      }
+    } else if (shape.line) {
+      delete shape.line;
+      changed = true;
+    }
+    if (shape.noLine) {
+      delete shape.noLine;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function paintSelectedShapeInk(value) {
+  const shapes = selectedColorShapes();
+  if (!shapes.length) return false;
+  const color = laneHex(value);
+  let changed = false;
+  for (const shape of shapes) {
+    if (color) {
+      if (shape.ink !== color) {
+        shape.ink = color;
+        changed = true;
+      }
+    } else if (shape.ink) {
+      delete shape.ink;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function paintSelectedLanes(value) {
@@ -1226,7 +1424,7 @@ function drawCustomLabel(parent, shape) {
     "text-anchor": "middle",
     "font-family": "Segoe UI, Helvetica Neue, sans-serif",
     "font-size": size,
-    fill: "#1c1915",
+    fill: labelInk(shape),
   }, parent);
   lines.forEach((line, index) => {
     const tspan = el("tspan", { x: cx, dy: index === 0 ? 0 : lineHeight }, node);
@@ -1368,7 +1566,7 @@ function drawOutline(parent, shape, paint) {
     }
     return;
   }
-  el("rect", { x, y, width: w, height: h, rx: 6, ...common }, parent);
+  el("rect", { x, y, width: w, height: h, rx: Number(shape.radius) > 0 ? shape.radius : 6, ...common }, parent);
 }
 
 function drawDecisionSides(parent, shape) {
@@ -1514,7 +1712,7 @@ function drawConnector(parent, connector, options = {}) {
     "stroke-width": selected ? 2.4 : 1.7,
     "stroke-linejoin": "round",
     "stroke-linecap": "round",
-    "stroke-dasharray": options.preview ? "5 4" : "0",
+    "stroke-dasharray": options.preview || connector.dashed ? "5 4" : "0",
     "data-connector-id": connector.id,
     ...arrowMarkerAttrs(connectorEnds(connector)),
   }, parent);
@@ -1717,6 +1915,148 @@ function fitLegends() {
   }
 }
 
+function showPage(index) {
+  if (index < 0 || index >= state.pages.length || index === state.page) return;
+  closeEditor(true);
+  state.page = index;
+  state.doc = state.pages[index];
+  state.selection = null;
+  state.renamingPage = -1;
+  render();
+}
+
+function addPage() {
+  const before = serialize();
+  closeEditor(true);
+  const page = blankPage(state.pages.length + 1);
+  state.pages.push(page);
+  state.page = state.pages.length - 1;
+  state.doc = page;
+  state.selection = null;
+  commitChange(before);
+  render();
+}
+
+function closePage(index) {
+  if (state.pages.length < 2 || index < 0 || index >= state.pages.length) return;
+  const before = serialize();
+  closeEditor(false);
+  const current = state.page;
+  state.pages.splice(index, 1);
+  state.page = index < current ? current - 1 : Math.min(current, state.pages.length - 1);
+  state.doc = state.pages[state.page];
+  state.selection = null;
+  commitChange(before);
+  render();
+}
+
+let renameBefore = "";
+
+function commitRename(cancel) {
+  const index = state.renamingPage;
+  if (index < 0) return;
+  const input = document.querySelector(".page-tab-rename");
+  const page = state.pages[index];
+  state.renamingPage = -1;
+  if (!cancel && page && input) {
+    const next = input.value.trim().slice(0, 80);
+    if (next && next !== page.name && renameBefore) {
+      page.name = next;
+      commitChange(renameBefore);
+    }
+  }
+  renderPageTabs();
+}
+
+function beginRename(index) {
+  if (!state.pages[index]) return;
+  renameBefore = serialize();
+  state.renamingPage = index;
+  renderPageTabs();
+  const input = document.querySelector(".page-tab-rename");
+  if (!input) return;
+  input.focus();
+  input.select();
+}
+
+function renderPageTabs() {
+  const bar = document.getElementById("page-tabs");
+  if (!bar) return;
+  const editing = bar.querySelector(".page-tab-rename");
+  if (editing && state.renamingPage >= 0) {
+    if (editing === document.activeElement) return;
+    const page = state.pages[state.renamingPage];
+    const next = editing.value.trim().slice(0, 80);
+    state.renamingPage = -1;
+    if (page && next && next !== page.name && renameBefore) {
+      page.name = next;
+      commitChange(renameBefore);
+    }
+  }
+  bar.replaceChildren();
+  state.pages.forEach((page, index) => {
+    const tab = document.createElement("div");
+    tab.className = "page-tab" + (index === state.page ? " is-active" : "");
+    if (state.renamingPage === index) {
+      const input = document.createElement("input");
+      input.className = "page-tab-rename";
+      input.value = page.name || "";
+      input.setAttribute("aria-label", ui("page-rename"));
+      input.maxLength = 80;
+      input.addEventListener("blur", () => commitRename(false));
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          input.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          commitRename(true);
+        }
+      });
+      tab.appendChild(input);
+    } else {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "page-tab-name";
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", index === state.page ? "true" : "false");
+      button.textContent = page.name || ui("page-name", { n: index + 1 });
+      button.title = ui("page-rename-hint");
+      button.addEventListener("click", () => {
+        if (index === state.page) beginRename(index);
+        else showPage(index);
+      });
+      button.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        beginRename(index);
+      });
+      tab.appendChild(button);
+    }
+    if (state.pages.length > 1 && state.renamingPage !== index) {
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "page-tab-close";
+      close.textContent = "×";
+      close.title = ui("page-close");
+      close.setAttribute("aria-label", ui("page-close"));
+      close.addEventListener("click", (event) => {
+        event.stopPropagation();
+        closePage(index);
+      });
+      tab.appendChild(close);
+    }
+    bar.appendChild(tab);
+  });
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "page-tab-add";
+  add.textContent = "+";
+  add.title = ui("page-add");
+  add.setAttribute("aria-label", ui("page-add"));
+  add.addEventListener("click", addPage);
+  bar.appendChild(add);
+}
+
 function render() {
   fitLegends();
   while (svg.firstChild) svg.removeChild(svg.firstChild);
@@ -1749,6 +2089,7 @@ function render() {
   drawDiagram(viewport, true);
   updateChrome();
   syncPortButtons();
+  renderPageTabs();
   if (state.editor) positionEditor();
 }
 
@@ -1837,6 +2178,34 @@ function updateChrome() {
       swatch.setAttribute("aria-pressed", matched ? "true" : "false");
     }
   }
+  const colored = selectedColorShapes();
+  shapeColorWrap.hidden = colored.length === 0;
+  const editingShapeColor = document.activeElement === shapeFillInput
+    || document.activeElement === shapeLineInput
+    || document.activeElement === shapeInkInput;
+  if (colored.length && !editingShapeColor) {
+    const fill = laneHex(colored[colored.length - 1].fill) || SHAPE_PAPER;
+    const line = laneHex(colored[colored.length - 1].line) || SHAPE_LINE;
+    const ink = laneHex(colored[colored.length - 1].ink) || labelInk(colored[colored.length - 1]);
+    if (laneHex(shapeFillInput.value) !== fill) shapeFillInput.value = fill;
+    if (laneHex(shapeLineInput.value) !== line) shapeLineInput.value = line;
+    if (laneHex(shapeInkInput.value) !== ink) shapeInkInput.value = ink;
+    for (const swatch of shapeSwatches) {
+      const wanted = laneHex(swatch.dataset.color) || "";
+      const matched = colored.every((shape) => (laneHex(shape.fill) || "") === wanted);
+      swatch.setAttribute("aria-pressed", matched ? "true" : "false");
+    }
+    for (const swatch of lineSwatches) {
+      const wanted = laneHex(swatch.dataset.color) || SHAPE_LINE;
+      const matched = colored.every((shape) => !shape.noLine && (laneHex(shape.line) || SHAPE_LINE) === wanted);
+      swatch.setAttribute("aria-pressed", matched ? "true" : "false");
+    }
+    for (const swatch of textSwatches) {
+      const wanted = laneHex(swatch.dataset.color) || "";
+      const matched = colored.every((shape) => (laneHex(shape.ink) || "") === wanted);
+      swatch.setAttribute("aria-pressed", matched ? "true" : "false");
+    }
+  }
   const connector = selectedConnector();
   connectorColorWrap.hidden = !connector;
   if (connector && document.activeElement !== connectorColorInput) {
@@ -1847,6 +2216,9 @@ function updateChrome() {
       swatch.setAttribute("aria-pressed", current === wanted ? "true" : "false");
     }
   }
+  const painting = Boolean(state.format && state.format.armed && state.tool === "select");
+  formatButton.setAttribute("aria-pressed", painting ? "true" : "false");
+  wrap.classList.toggle("is-format", painting);
   wrap.classList.toggle("is-connect", state.tool === "connect" && !(state.gesture && state.gesture.type === "pan"));
   wrap.classList.toggle("is-pan", Boolean(state.gesture && state.gesture.type === "pan"));
 }
@@ -1995,6 +2367,7 @@ function hitConnector(point) {
 
 function cursorFor(point) {
   if (state.spaceDown) return "grab";
+  if (state.format && state.format.armed && state.tool === "select") return "copy";
   if (state.tool === "connect" || (state.gesture && state.gesture.type === "connect")) return "crosshair";
   const handle = hitHandle(point);
   if (handle === "nw" || handle === "se") return "nwse-resize";
@@ -2007,6 +2380,7 @@ function cursorFor(point) {
 
 function setTool(tool) {
   state.tool = tool;
+  if (tool !== "select" && state.format) state.format.armed = false;
   wrap.style.cursor = tool === "connect" || tool === "bus" ? "crosshair" : "";
   render();
 }
@@ -2668,8 +3042,7 @@ function hideConfirm() {
 
 function clearDoc() {
   const before = serialize();
-  state.doc = { shapes: [], connectors: [], background: null };
-  state.selection = null;
+  installPages([blankPage(1)], 0);
   closeEditor(false);
   commitChange(before);
   hideConfirm();
@@ -2694,8 +3067,14 @@ function sanitizeShape(raw) {
     text: String(raw.text ?? "").slice(0, raw.type === "legend" ? 8000 : 1000),
   };
   if (![shape.x, shape.y, shape.w, shape.h].every(Number.isFinite)) return null;
-  shape.w = Math.max(MIN_SIZE, shape.w);
-  shape.h = Math.max(MIN_SIZE, shape.h);
+  if (shape.w < MIN_SIZE) {
+    shape.x -= (MIN_SIZE - shape.w) / 2;
+    shape.w = MIN_SIZE;
+  }
+  if (shape.h < MIN_SIZE) {
+    shape.y -= (MIN_SIZE - shape.h) / 2;
+    shape.h = MIN_SIZE;
+  }
   if (shape.type === "text" && raw.bare) shape.bare = true;
   if (shapeAngle(raw)) shape.rotation = shapeAngle(raw);
   if (symbol) shape.symbol = symbol;
@@ -2706,6 +3085,16 @@ function sanitizeShape(raw) {
     const min = laneMin(shape);
     shape.w = Math.max(min.w, shape.w);
     shape.h = Math.max(min.h, shape.h);
+  } else {
+    const fill = laneHex(raw.fill);
+    const line = laneHex(raw.line);
+    const ink = laneHex(raw.ink);
+    if (fill) shape.fill = fill;
+    if (line) shape.line = line;
+    if (ink) shape.ink = ink;
+    if (raw.noFill) shape.noFill = true;
+    if (raw.noLine) shape.noLine = true;
+    copyTextLayout(shape, raw);
   }
   bumpId(shape.id);
   return shape;
@@ -2724,11 +3113,41 @@ function sanitizeConnector(raw, ids) {
   if (knownEnds(raw.ends)) connector.ends = raw.ends;
   const color = laneHex(raw.color);
   if (color && color !== CONNECTOR_INK) connector.color = color;
+  if (raw.dashed) connector.dashed = true;
   if (!ids.has(connector.fromId) || !ids.has(connector.toId)) return null;
   if (connector.fromId === connector.toId) return null;
   if (!knownPort(connector.fromPort) || !knownPort(connector.toPort)) return null;
   bumpId(connector.id);
   return connector;
+}
+
+function pageFromRaw(raw, index) {
+  const shapes = [];
+  const seen = new Set();
+  for (const item of (raw && raw.shapes) || []) {
+    const shape = sanitizeShape(item);
+    if (!shape) continue;
+    if (seen.has(shape.id)) shape.id = uid();
+    seen.add(shape.id);
+    shapes.push(shape);
+  }
+  const ids = new Set(shapes.map((shape) => shape.id));
+  const connectors = ((raw && raw.connectors) || []).map((connector) => sanitizeConnector(connector, ids)).filter(Boolean);
+  return {
+    name: pageTitle(raw && raw.name, index || 1),
+    shapes,
+    connectors,
+    background: sanitizeBackground(raw && raw.background),
+  };
+}
+
+function pagesFromFile(data) {
+  if (!data || typeof data !== "object") return null;
+  if (Array.isArray(data.pages) && data.pages.length) {
+    return data.pages.map((page, index) => pageFromRaw(page, index + 1));
+  }
+  if (Array.isArray(data.shapes) && Array.isArray(data.connectors)) return [pageFromRaw(data, 1)];
+  return null;
 }
 
 function openText(text) {
@@ -2739,25 +3158,14 @@ function openText(text) {
     setStatus(ui("bad-file"));
     return;
   }
-  if (!data || !Array.isArray(data.shapes) || !Array.isArray(data.connectors)) {
+  const pages = pagesFromFile(data);
+  if (!pages) {
     setStatus(ui("bad-file"));
     return;
   }
   closeEditor(false);
   const before = serialize();
-  const shapes = [];
-  const seen = new Set();
-  for (const raw of data.shapes) {
-    const shape = sanitizeShape(raw);
-    if (!shape) continue;
-    if (seen.has(shape.id)) shape.id = uid();
-    seen.add(shape.id);
-    shapes.push(shape);
-  }
-  const ids = new Set(shapes.map((shape) => shape.id));
-  const connectors = data.connectors.map((connector) => sanitizeConnector(connector, ids)).filter(Boolean);
-  state.doc = { shapes, connectors, background: sanitizeBackground(data.background) };
-  state.selection = null;
+  installPages(pages, Number.isInteger(data.page) ? data.page : 0);
   commitChange(before);
   state.savedSnapshot = serialize();
   persistDraft();
@@ -2801,9 +3209,9 @@ function nearestPortName(shape, x, y, toward) {
   return best;
 }
 
-function shapeNearPoint(shapes, x, y) {
+function shapeNearPoint(shapes, x, y, limit) {
   let best = null;
-  let bestDistance = 260;
+  let bestDistance = limit == null ? 260 : limit;
   for (const shape of shapes) {
     if (shape.type === "text") continue;
     const nearX = Math.max(shape.x, Math.min(x, shape.x + shape.w));
@@ -2899,32 +3307,96 @@ function rasterShape(shape) {
   });
 }
 
-function openForeignVisio(result) {
+function foreignPage(result) {
   const shapes = (result.shapes || []).map((raw) => {
     const shape = {
       id: String(raw.id),
       type: TYPES.has(raw.type) ? raw.type : "process",
       x: raw.x,
       y: raw.y,
-      w: Math.max(MIN_SIZE, raw.w),
-      h: Math.max(raw.type === "bus" ? 20 : MIN_SIZE, raw.h),
+      w: raw.w,
+      h: raw.h,
       text: raw.text || "",
     };
-    if (shape.type === "text" && raw.bare) {
+    if (shapeAngle(raw)) shape.rotation = shapeAngle(raw);
+    if (shape.type === "text" && raw.bare && (shape.w < 24 || shape.h < 18)) {
       shape.bare = true;
       const wide = Math.min(280, Math.max(88, shape.text.length * 8));
       shape.x += shape.w / 2 - wide / 2;
       shape.y += shape.h / 2 - 16;
       shape.w = wide;
       shape.h = 32;
+    } else if (shape.type === "text" && raw.bare) {
+      shape.bare = true;
     }
-    if (shape.type === "lane" && raw.fill && raw.fill !== "#e6eef6" && raw.fill !== "#fffcf7") shape.color = raw.fill;
+    const minH = shape.type === "bus" ? 20 : MIN_SIZE;
+    if (shape.w < MIN_SIZE) {
+      shape.x -= (MIN_SIZE - shape.w) / 2;
+      shape.w = MIN_SIZE;
+    }
+    if (shape.h < minH) {
+      shape.y -= (minH - shape.h) / 2;
+      shape.h = minH;
+    }
+    if (shape.type === "lane") {
+      if (raw.fill && raw.fill !== "#e6eef6" && raw.fill !== "#fffcf7") shape.color = raw.fill;
+    } else {
+      const fill = laneHex(raw.fill);
+      const line = laneHex(raw.line);
+      const ink = laneHex(raw.ink);
+      if (fill) shape.fill = fill;
+      if (line) shape.line = line;
+      if (ink) shape.ink = ink;
+      if (raw.noFill) shape.noFill = true;
+      if (raw.noLine) shape.noLine = true;
+      copyTextLayout(shape, raw);
+    }
     return shape;
   });
   const connectors = [];
+  const joints = [];
+  function jointAt(x, y) {
+    const found = joints.find((joint) => Math.hypot(joint.cx - x, joint.cy - y) < 12);
+    if (found) return found.shape;
+    const joint = {
+      id: "j" + (joints.length + 1),
+      type: "onpage",
+      x: x - MIN_SIZE / 2,
+      y: y - MIN_SIZE / 2,
+      w: MIN_SIZE,
+      h: MIN_SIZE,
+      text: "",
+      fill: "#1c1915",
+      line: "#1c1915",
+    };
+    shapes.push(joint);
+    joints.push({ cx: x, cy: y, shape: joint });
+    return joint;
+  }
   for (const raw of result.connectors || []) {
-    const from = shapes.find((shape) => shape.id === String(raw.fromId)) || shapeNearPoint(shapes, raw.x1, raw.y1);
-    const to = shapes.find((shape) => shape.id === String(raw.toId)) || shapeNearPoint(shapes, raw.x2, raw.y2);
+    let from = shapes.find((shape) => shape.id === String(raw.fromId)) || null;
+    let to = shapes.find((shape) => shape.id === String(raw.toId)) || null;
+    const span = Math.hypot((raw.x2 || 0) - (raw.x1 || 0), (raw.y2 || 0) - (raw.y1 || 0));
+    if (span < 8) continue;
+    if (!from) from = shapeNearPoint(shapes, raw.x1, raw.y1, to ? 4000 : 260);
+    if (!to) to = shapeNearPoint(shapes, raw.x2, raw.y2, from ? 4000 : 260);
+    let madeJoint = false;
+    if (from && to && from.id === to.id) {
+      const at = (px, py) => Math.hypot(px - (from.x + from.w / 2), py - (from.y + from.h / 2));
+      if (at(raw.x1, raw.y1) >= at(raw.x2, raw.y2)) from = jointAt(raw.x1, raw.y1);
+      else to = jointAt(raw.x2, raw.y2);
+      madeJoint = true;
+    } else if (from && !to) {
+      to = jointAt(raw.x2, raw.y2);
+      madeJoint = true;
+    } else if (to && !from) {
+      from = jointAt(raw.x1, raw.y1);
+      madeJoint = true;
+    } else if (!from && !to) {
+      from = jointAt(raw.x1, raw.y1);
+      to = jointAt(raw.x2, raw.y2);
+      madeJoint = true;
+    }
     if (!from || !to || from.id === to.id) continue;
     const connector = {
       id: "c" + raw.id,
@@ -2935,16 +3407,45 @@ function openForeignVisio(result) {
       text: raw.text || "",
     };
     if (raw.color && raw.color !== CONNECTOR_INK) connector.color = raw.color;
+    if (raw.dashed) connector.dashed = true;
+    if (knownEnds(raw.ends)) connector.ends = raw.ends;
+    else if (madeJoint) connector.ends = "none";
     connectors.push(connector);
   }
-  openText(JSON.stringify({ app: "Misio", title: "Misio", version: 1, shapes, connectors }));
+  return { shapes, connectors };
+}
+
+function openForeignSheets(sheets) {
+  closeEditor(false);
+  const before = serialize();
+  const pages = (sheets.length ? sheets : [{ shapes: [], connectors: [] }]).map((sheet, index) => {
+    const built = foreignPage(sheet);
+    return pageFromRaw({
+      name: sheet.name || ui("page-name", { n: index + 1 }),
+      shapes: built.shapes,
+      connectors: built.connectors,
+    }, index + 1);
+  });
+  installPages(pages, 0);
+  commitChange(before);
+  state.savedSnapshot = serialize();
+  persistDraft();
+  hideConfirm();
+  render();
+}
+
+function openForeignVisio(result) {
+  const sheets = result.sheets && result.sheets.length
+    ? result.sheets
+    : [{ name: ui("page-name", { n: 1 }), shapes: result.shapes, connectors: result.connectors }];
+  openForeignSheets(sheets);
 }
 
 async function importVisio(buffer) {
   const result = await window.MisioVisio.read(buffer);
   if (result.misio) openText(result.misio);
   else openForeignVisio(result);
-  setStatus(ui(result.pages > 1 ? "opened-visio-page" : "opened-visio"));
+  setStatus(ui(result.pages > 1 ? "opened-visio-page" : "opened-visio", { n: result.pages }));
   noteUse("import-visio");
 }
 
@@ -2952,32 +3453,50 @@ async function exportVisio(options) {
   const saveFile = !options || options.download !== false;
   const embed = !options || options.embed !== false;
   if (state.editor) closeEditor(true);
-  if (!state.doc.shapes.length && !state.doc.connectors.length) {
+  const drawn = state.pages.some((page) => page.shapes.length || page.connectors.length);
+  if (!drawn) {
     setStatus(ui("visio-empty"));
     return null;
   }
-  const doc = JSON.parse(serialize());
-  const images = {};
-  for (const shape of doc.shapes) {
-    if (shape.type === "legend" || symbolPack(shape.type) || shape.symbol) {
-      const png = await rasterShape(shape);
-      if (png) images[shape.id] = png;
+  const savedDoc = state.doc;
+  const savedPage = state.page;
+  const sheets = [];
+  try {
+    for (const page of state.pages) {
+      state.doc = page;
+      const images = {};
+      for (const shape of page.shapes) {
+        if (shape.type === "legend" || symbolPack(shape.type) || shape.symbol) {
+          const png = await rasterShape(shape);
+          if (png) images[String(shape.id)] = png;
+        }
+      }
+      sheets.push({
+        name: page.name || "Page 1",
+        images,
+        shapes: page.shapes.map((shape) => ({
+          ...shape,
+          fill: shape.type === "lane" ? laneFills(shape, false).head : (laneHex(shape.fill) || "#fffcf7"),
+          line: laneHex(shape.line) || "#1c1915",
+          noFill: shape.type !== "lane" && Boolean(shape.noFill),
+          ink: laneHex(shape.ink),
+        })),
+        connectors: page.connectors.map((connector) => ({
+          ...connector,
+          ends: connectorEnds(connector),
+          color: connector.color || CONNECTOR_INK,
+          dashed: Boolean(connector.dashed),
+          points: connectorPoints(connector) || [],
+        })).filter((connector) => connector.points.length >= 2),
+      });
     }
+  } finally {
+    state.doc = savedDoc;
+    state.page = savedPage;
   }
-  const shapes = doc.shapes.map((shape) => ({
-    ...shape,
-    fill: shape.type === "lane" ? laneFills(shape, false).head : "#fffcf7",
-    line: "#1c1915",
-  }));
-  const connectors = doc.connectors.map((connector) => ({
-    ...connector,
-    ends: connectorEnds(connector),
-    color: connector.color || CONNECTOR_INK,
-    points: connectorPoints(connector) || [],
-  })).filter((connector) => connector.points.length >= 2);
   let bytes;
   try {
-    bytes = window.MisioVisio.write({ json: serialize(), shapes, connectors, images }, { embed });
+    bytes = window.MisioVisio.write({ json: serialize(), sheets }, { embed });
   } catch (error) {
     setStatus(ui("bad-visio"));
     return null;
@@ -2987,7 +3506,7 @@ async function exportVisio(options) {
   state.savedSnapshot = serialize();
   persistDraft();
   updateChrome();
-  setStatus(ui("saved-visio"));
+  setStatus(ui(sheets.length > 1 ? "saved-visio-pages" : "saved-visio", { n: sheets.length }));
   noteUse("export-visio");
   return bytes;
 }
@@ -3003,31 +3522,116 @@ function saveDoc() {
   noteUse("save");
 }
 
-function exportSvgString() {
-  const bounds = contentBounds();
+function withPage(page, fn) {
+  if (!page || page === state.doc) return fn();
+  const savedDoc = state.doc;
+  const savedPage = state.page;
+  state.doc = page;
+  try {
+    return fn();
+  } finally {
+    state.doc = savedDoc;
+    state.page = savedPage;
+  }
+}
+
+function pagesToExport() {
+  const pages = state.pages.length ? state.pages : [state.doc];
+  const drawn = pages.some((page) => page.shapes.length || page.connectors.length || page.background);
+  return drawn ? pages : [];
+}
+
+function exportHeading(page, index) {
+  const fallback = ui("page-name", { n: (index || 0) + 1 });
+  const name = String((page && page.name) || "").trim();
+  if (name && name !== fallback) return name;
+  return withPage(page || state.doc, diagramTitle);
+}
+
+function exportSvgString(page) {
+  return withPage(page || state.doc, () => {
+    const bounds = contentBounds();
+    const out = el("svg", {
+      xmlns: SVGNS,
+      width: Math.ceil(bounds.w),
+      height: Math.ceil(bounds.h),
+      viewBox: `${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`,
+    });
+    const title = el("title", {}, out);
+    const index = Math.max(0, state.pages.indexOf(state.doc));
+    title.textContent = exportHeading(state.doc, index);
+    el("rect", { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h, fill: "#fffcf7" }, out);
+    plainDraw = true;
+    addArrowMarkers(el("defs", {}, out));
+    try {
+      drawDiagram(out, false);
+    } finally {
+      plainDraw = false;
+    }
+    return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(out)}`;
+  });
+}
+
+function exportSvgDocument(pages) {
+  const gap = 56;
+  const labelH = 36;
+  const sheets = pages.map((page) => {
+    const xml = exportSvgString(page);
+    const parsed = new DOMParser().parseFromString(xml, "image/svg+xml");
+    const svg = parsed.documentElement;
+    const titleNode = svg.querySelector("title");
+    return {
+      name: titleNode ? titleNode.textContent : (page.name || "Page"),
+      width: Number(svg.getAttribute("width")) || 320,
+      height: Number(svg.getAttribute("height")) || 180,
+      viewBox: svg.getAttribute("viewBox") || "0 0 320 180",
+      svg,
+    };
+  });
+  const width = Math.max(...sheets.map((sheet) => sheet.width));
+  const height = sheets.reduce((sum, sheet) => sum + labelH + sheet.height, 0) + gap * (sheets.length - 1);
   const out = el("svg", {
     xmlns: SVGNS,
-    width: Math.ceil(bounds.w),
-    height: Math.ceil(bounds.h),
-    viewBox: `${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`,
+    width: Math.ceil(width),
+    height: Math.ceil(height),
   });
   const title = el("title", {}, out);
   title.textContent = "Misio";
-  el("rect", { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h, fill: "#fffcf7" }, out);
-  plainDraw = true;
-  addArrowMarkers(el("defs", {}, out));
-  try {
-    drawDiagram(out, false);
-  } finally {
-    plainDraw = false;
+  let y = 0;
+  for (const sheet of sheets) {
+    const label = el("text", {
+      x: 4,
+      y: y + 24,
+      fill: "#1c1915",
+      "font-family": "Segoe UI, Helvetica Neue, sans-serif",
+      "font-size": 18,
+      "font-weight": 600,
+    }, out);
+    label.textContent = sheet.name;
+    y += labelH;
+    const holder = el("svg", {
+      x: 0,
+      y,
+      width: sheet.width,
+      height: sheet.height,
+      viewBox: sheet.viewBox,
+    }, out);
+    while (sheet.svg.firstChild) holder.appendChild(sheet.svg.firstChild);
+    y += sheet.height + gap;
   }
   return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(out)}`;
 }
 
 function exportSvg() {
   if (state.editor) closeEditor(true);
-  download("misio.svg", exportSvgString(), "image/svg+xml");
-  setStatus(ui("exported-svg"));
+  const pages = pagesToExport();
+  if (!pages.length) {
+    setStatus(ui("export-none"));
+    return;
+  }
+  const body = pages.length > 1 ? exportSvgDocument(pages) : exportSvgString(pages[0]);
+  download("misio.svg", body, "image/svg+xml");
+  setStatus(ui(pages.length > 1 ? "exported-svg-pages" : "exported-svg", { n: pages.length }));
   noteUse("export-svg");
 }
 
@@ -3102,6 +3706,7 @@ function onPointerDown(event) {
   }
   if (event.button !== 0) return;
   const world = clientToWorld(event.clientX, event.clientY);
+  if (paintAt(world, event)) return;
   const target = editTargetAt(world);
   if (wantsTextEdit(event, target)) {
     editOnUp = target;
@@ -3651,6 +4256,16 @@ function stampCopies(records, dx, dy) {
       shape.axis = raw.axis === "column" ? "column" : "row";
       const color = laneHex(raw.color);
       if (color) shape.color = color;
+    } else {
+      const fill = laneHex(raw.fill);
+      const line = laneHex(raw.line);
+      const ink = laneHex(raw.ink);
+      if (fill) shape.fill = fill;
+      if (line) shape.line = line;
+      if (ink) shape.ink = ink;
+      if (raw.noFill) shape.noFill = true;
+      if (raw.noLine) shape.noLine = true;
+      copyTextLayout(shape, raw);
     }
     if (shapeAngle(raw)) shape.rotation = shapeAngle(raw);
     if (raw.symbol) {
@@ -3676,12 +4291,209 @@ function stampCopies(records, dx, dy) {
     if (knownEnds(raw.ends)) connector.ends = raw.ends;
     const color = laneHex(raw.color);
     if (color && color !== CONNECTOR_INK) connector.color = color;
+    if (raw.dashed) connector.dashed = true;
     state.doc.connectors.push(connector);
   }
   selectShapes(ids);
   commitChange(before);
   render();
   return ids.length;
+}
+
+function assignColor(target, key, value) {
+  if (value) {
+    if (target[key] === value) return false;
+    target[key] = value;
+    return true;
+  }
+  if (!target[key]) return false;
+  delete target[key];
+  return true;
+}
+
+function assignFlag(target, key, value) {
+  if (value) {
+    if (target[key]) return false;
+    target[key] = true;
+    return true;
+  }
+  if (!target[key]) return false;
+  delete target[key];
+  return true;
+}
+
+function captureFormat() {
+  if (state.selection && state.selection.kind === "connector") {
+    const connector = getConnector(state.selection.id);
+    if (!connector) return null;
+    return {
+      kind: "connector",
+      sourceId: connector.id,
+      color: laneHex(connector.color) || "",
+      dashed: Boolean(connector.dashed),
+      ends: knownEnds(connector.ends) ? connector.ends : "",
+    };
+  }
+  const ids = selectedShapeIds();
+  const shape = ids.length ? getShape(ids[ids.length - 1]) : null;
+  if (!shape || shape.type === "legend" || shape.type === "bus") return null;
+  if (shape.type === "lane") {
+    return { kind: "lane", sourceId: shape.id, color: laneHex(shape.color) || "" };
+  }
+  return {
+    kind: "shape",
+    sourceId: shape.id,
+    fill: laneHex(shape.fill) || "",
+    line: laneHex(shape.line) || "",
+    ink: laneHex(shape.ink) || "",
+    noFill: Boolean(shape.noFill),
+    noLine: Boolean(shape.noLine),
+    fontSize: Number(shape.fontSize) >= 8 ? Math.round(Number(shape.fontSize)) : 0,
+    valign: shape.valign === "top" || shape.valign === "bottom" ? shape.valign : "",
+    halign: shape.halign === "left" || shape.halign === "right" ? shape.halign : "",
+  };
+}
+
+function formatStroke(format) {
+  if (!format) return "";
+  if (format.kind === "connector" || format.kind === "lane") return format.color || "";
+  if (!format.noLine && format.line) return format.line;
+  if (!format.noFill && format.fill) return format.fill;
+  return "";
+}
+
+function applyFormatToConnector(connector, format) {
+  if (!connector || !format) return false;
+  let changed = false;
+  if (format.kind === "connector") {
+    changed = assignColor(connector, "color", format.color) || changed;
+    changed = assignFlag(connector, "dashed", format.dashed) || changed;
+    if (format.ends) {
+      if (connector.ends !== format.ends) {
+        connector.ends = format.ends;
+        changed = true;
+      }
+    } else if (connector.ends) {
+      delete connector.ends;
+      changed = true;
+    }
+    return changed;
+  }
+  return assignColor(connector, "color", formatStroke(format));
+}
+
+function applyTextLayout(shape, format) {
+  let changed = false;
+  if (format.fontSize) {
+    if (shape.fontSize !== format.fontSize) {
+      shape.fontSize = format.fontSize;
+      changed = true;
+    }
+  } else if (shape.fontSize) {
+    delete shape.fontSize;
+    changed = true;
+  }
+  for (const key of ["valign", "halign"]) {
+    if (format[key]) {
+      if (shape[key] !== format[key]) {
+        shape[key] = format[key];
+        changed = true;
+      }
+    } else if (shape[key]) {
+      delete shape[key];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function applyFormatToShape(shape, format) {
+  if (!shape || !format || shape.type === "legend" || shape.type === "bus") return false;
+  if (shape.type === "lane") {
+    const color = formatStroke(format);
+    return assignColor(shape, "color", color && color !== LANE_HEAD ? color : "");
+  }
+  if (format.kind !== "shape") {
+    const color = formatStroke(format);
+    let changed = assignColor(shape, "fill", color);
+    changed = assignColor(shape, "line", color) || changed;
+    if (color) {
+      changed = assignFlag(shape, "noFill", false) || changed;
+      changed = assignFlag(shape, "noLine", false) || changed;
+      if (shape.type === "text" && shape.bare) {
+        shape.bare = false;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  let changed = assignColor(shape, "fill", format.fill);
+  changed = assignColor(shape, "line", format.line) || changed;
+  changed = assignColor(shape, "ink", format.ink) || changed;
+  changed = assignFlag(shape, "noFill", format.noFill) || changed;
+  changed = assignFlag(shape, "noLine", format.noLine) || changed;
+  changed = applyTextLayout(shape, format) || changed;
+  if (shape.type === "text" && Boolean(shape.bare) !== Boolean(format.noFill)) {
+    shape.bare = Boolean(format.noFill);
+    changed = true;
+  }
+  return changed;
+}
+
+function copyFormat(sticky) {
+  const format = captureFormat();
+  if (!format) {
+    setStatus(ui("format-none"));
+    return;
+  }
+  if (state.tool !== "select") state.tool = "select";
+  state.format = { ...format, armed: true, sticky: Boolean(sticky) };
+  render();
+  setStatus(ui(sticky ? "format-sticky" : "format-copied"));
+}
+
+function pasteFormat() {
+  if (!state.format) {
+    setStatus(ui("format-empty"));
+    return;
+  }
+  const before = serialize();
+  let changed = false;
+  let found = false;
+  if (state.selection && state.selection.kind === "connector") {
+    const connector = getConnector(state.selection.id);
+    found = Boolean(connector);
+    if (connector && applyFormatToConnector(connector, state.format)) changed = true;
+  } else {
+    for (const shape of selectedShapeIds().map(getShape).filter(Boolean)) {
+      found = true;
+      if (applyFormatToShape(shape, state.format)) changed = true;
+    }
+  }
+  if (changed) commitChange(before);
+  if (!state.format.sticky) state.format.armed = false;
+  render();
+  if (!found) setStatus(ui("format-target"));
+  else setStatus(ui(changed ? "format-painted" : "format-same"));
+}
+
+function paintAt(world, event) {
+  if (!state.format || !state.format.armed || state.tool !== "select" || modifierHeld(event)) return false;
+  const shape = hitShape(world);
+  const connector = shape ? null : hitConnector(world);
+  if (!shape && !connector) return false;
+  if ((shape && shape.id === state.format.sourceId) || (connector && connector.id === state.format.sourceId)) return false;
+  const before = serialize();
+  const changed = shape
+    ? applyFormatToShape(shape, state.format)
+    : applyFormatToConnector(connector, state.format);
+  if (shape) selectShapes([shape.id]);
+  else state.selection = { kind: "connector", id: connector.id };
+  if (!state.format.sticky) state.format.armed = false;
+  if (changed) commitChange(before);
+  render();
+  setStatus(ui(changed ? "format-painted" : "format-same"));
+  return true;
 }
 
 function copySelection() {
@@ -3798,7 +4610,8 @@ function spaceEven() {
 
 function persistDraft() {
   try {
-    if (!state.doc.shapes.length && !state.doc.connectors.length) {
+    const empty = state.pages.every((page) => !page.shapes.length && !page.connectors.length && !page.background);
+    if (empty) {
       localStorage.removeItem("misio-draft");
       return;
     }
@@ -3847,7 +4660,8 @@ function diagramTitle() {
 
 function exportPdf() {
   if (state.editor) closeEditor(true);
-  if (!state.doc.shapes.length) {
+  const pages = pagesToExport();
+  if (!pages.length) {
     setStatus(ui("export-none"));
     return;
   }
@@ -3859,16 +4673,22 @@ function exportPdf() {
     frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
     document.body.appendChild(frame);
   }
-  const title = escapeHtml(diagramTitle());
-  const svg = exportSvgString().replace(/^<\?xml[^>]*>\s*/, "");
+  const sections = pages.map((page, index) => {
+    const title = escapeHtml(exportHeading(page, index));
+    const svg = exportSvgString(page).replace(/^<\?xml[^>]*>\s*/, "");
+    const last = index === pages.length - 1 ? " sheet-last" : "";
+    return `<section class="sheet${last}"><h1>${title}</h1>${svg}</section>`;
+  }).join("");
   const doc = frame.contentDocument;
   doc.open();
-  doc.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><style>
+  doc.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Misio</title><style>
     @page { size: A3 landscape; margin: 12mm; }
     html, body { margin: 0; background: #fff; color: #1c1915; font-family: "Segoe UI", "Helvetica Neue", sans-serif; }
+    .sheet { break-after: page; }
+    .sheet-last { break-after: auto; }
     h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
     svg { width: 100%; height: auto; max-height: 250mm; }
-  </style></head><body><h1>${title}</h1>${svg}<` + `script>window.addEventListener("load", function () { window.print(); });<` + `/script></body></html>`);
+  </style></head><body>${sections}<` + `script>window.addEventListener("load", function () { window.print(); });<` + `/script></body></html>`);
   doc.close();
   setStatus(ui("pdf-ready"));
   noteUse("export-pdf");
@@ -3982,6 +4802,21 @@ function onKeyDown(event) {
   }
   if (event.target === textarea) return;
   const field = event.target && (event.target.tagName === "INPUT" || event.target.tagName === "SELECT");
+  if (event.key === "F2" && !field) {
+    event.preventDefault();
+    beginRename(state.page);
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "c" && !field) {
+    event.preventDefault();
+    copyFormat(false);
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "v" && !field) {
+    event.preventDefault();
+    pasteFormat();
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && !field) {
     event.preventDefault();
     copySelection();
@@ -4022,6 +4857,12 @@ function onKeyDown(event) {
     return;
   }
   if (event.key === "Escape") {
+    if (state.format && state.format.armed) {
+      state.format.armed = false;
+      render();
+      setStatus(ui("format-cancelled"));
+      return;
+    }
     hideConfirm();
     state.selection = null;
     render();
@@ -4079,6 +4920,26 @@ document.getElementById("align-left").addEventListener("click", alignLeft);
 document.getElementById("space-even").addEventListener("click", spaceEven);
 document.getElementById("snap").addEventListener("click", () => setSnap(!state.snap, true));
 document.getElementById("rotate").addEventListener("click", (event) => rotateSelection(!event.shiftKey));
+let formatClickTimer = 0;
+formatButton.addEventListener("click", () => {
+  if (formatClickTimer) return;
+  formatClickTimer = setTimeout(() => {
+    formatClickTimer = 0;
+    if (state.format && state.format.armed) {
+      state.format.armed = false;
+      render();
+      setStatus(ui("format-cancelled"));
+      return;
+    }
+    copyFormat(false);
+  }, 220);
+});
+formatButton.addEventListener("dblclick", (event) => {
+  event.preventDefault();
+  clearTimeout(formatClickTimer);
+  formatClickTimer = 0;
+  copyFormat(true);
+});
 setSnap(state.snap, false);
 document.getElementById("export-pdf").addEventListener("click", exportPdf);
 document.getElementById("report").addEventListener("click", () => {
@@ -4173,6 +5034,72 @@ connectorColorInput.addEventListener("input", () => {
 });
 connectorColorInput.addEventListener("change", finishConnectorColor);
 connectorColorInput.addEventListener("blur", finishConnectorColor);
+for (const swatch of shapeSwatches) {
+  swatch.addEventListener("click", () => {
+    const before = serialize();
+    if (!paintSelectedShapeFill(swatch.dataset.color)) return;
+    commitChange(before);
+    render();
+    setStatus(ui("shape-colored"));
+  });
+}
+function finishShapeFill() {
+  if (colorBefore == null) return;
+  const before = colorBefore;
+  colorBefore = null;
+  if (commitChange(before)) setStatus(ui("shape-colored"));
+  else updateChrome();
+}
+shapeFillInput.addEventListener("input", () => {
+  if (colorBefore == null) colorBefore = serialize();
+  if (paintSelectedShapeFill(shapeFillInput.value)) render();
+});
+shapeFillInput.addEventListener("change", finishShapeFill);
+shapeFillInput.addEventListener("blur", finishShapeFill);
+for (const swatch of lineSwatches) {
+  swatch.addEventListener("click", () => {
+    const before = serialize();
+    if (!paintSelectedShapeLine(swatch.dataset.color)) return;
+    commitChange(before);
+    render();
+    setStatus(ui("line-colored"));
+  });
+}
+function finishShapeLine() {
+  if (colorBefore == null) return;
+  const before = colorBefore;
+  colorBefore = null;
+  if (commitChange(before)) setStatus(ui("line-colored"));
+  else updateChrome();
+}
+shapeLineInput.addEventListener("input", () => {
+  if (colorBefore == null) colorBefore = serialize();
+  if (paintSelectedShapeLine(shapeLineInput.value)) render();
+});
+shapeLineInput.addEventListener("change", finishShapeLine);
+shapeLineInput.addEventListener("blur", finishShapeLine);
+for (const swatch of textSwatches) {
+  swatch.addEventListener("click", () => {
+    const before = serialize();
+    if (!paintSelectedShapeInk(swatch.dataset.color)) return;
+    commitChange(before);
+    render();
+    setStatus(ui("text-colored"));
+  });
+}
+function finishShapeInk() {
+  if (colorBefore == null) return;
+  const before = colorBefore;
+  colorBefore = null;
+  if (commitChange(before)) setStatus(ui("text-colored"));
+  else updateChrome();
+}
+shapeInkInput.addEventListener("input", () => {
+  if (colorBefore == null) colorBefore = serialize();
+  if (paintSelectedShapeInk(shapeInkInput.value)) render();
+});
+shapeInkInput.addEventListener("change", finishShapeInk);
+shapeInkInput.addEventListener("blur", finishShapeInk);
 document.getElementById("legend").addEventListener("click", addLegend);
 
 function pageImageHref(canvas) {
@@ -4425,7 +5352,8 @@ function applyLanguage(lang) {
     node.textContent = ui(node.dataset.ui);
   }
   for (const node of document.querySelectorAll("[data-ui-title]")) {
-    node.title = ui(node.dataset.uiTitle);
+    if (node.classList.contains("icon-btn")) node.removeAttribute("title");
+    else node.title = ui(node.dataset.uiTitle);
   }
   for (const node of document.querySelectorAll("[data-ui-label]")) {
     node.setAttribute("aria-label", ui(node.dataset.uiLabel));
@@ -6081,6 +7009,102 @@ window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
   const message = reason && reason.message ? reason.message : String(reason || "Unhandled error");
   reportClientError(message, "");
+});
+
+const tip = document.getElementById("tip");
+const topbar = document.querySelector(".topbar");
+let tipButton = null;
+let tipTimer = 0;
+let tipWarm = 0;
+
+function iconButtonAt(x, y) {
+  for (const button of topbar.querySelectorAll(".icon-btn")) {
+    const rect = button.getBoundingClientRect();
+    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return button;
+  }
+  return null;
+}
+
+function tipWords(button) {
+  const name = button.getAttribute("aria-label") || "";
+  const full = button.dataset.uiTitle ? ui(button.dataset.uiTitle) : name;
+  const sentence = full.split(". ")[0];
+  const source = sentence.length <= 46 ? sentence : name;
+  const match = source.match(/^(.*?) \(([^)]+)\)$/);
+  if (match && match[1]) return { label: match[1], key: match[2] };
+  return { label: source || name, key: "" };
+}
+
+function placeTip(button) {
+  const rect = button.getBoundingClientRect();
+  const box = tip.getBoundingClientRect();
+  let left = rect.left + (rect.width - box.width) / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - box.width - 8));
+  let top = rect.bottom + 6;
+  if (top + box.height > window.innerHeight - 8) top = Math.max(8, rect.top - box.height - 6);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function showTip(button) {
+  const words = tipWords(button);
+  if (!words.label) return;
+  tip.replaceChildren();
+  tip.append(words.label);
+  if (words.key) {
+    const key = document.createElement("span");
+    key.className = "tip-key";
+    key.textContent = words.key;
+    tip.append(key);
+  }
+  tip.hidden = false;
+  placeTip(button);
+}
+
+function hideTip(warm) {
+  window.clearTimeout(tipTimer);
+  tipTimer = 0;
+  tipButton = null;
+  tip.hidden = true;
+  window.clearTimeout(tipWarm);
+  tipWarm = warm ? window.setTimeout(() => { tipWarm = 0; }, 280) : 0;
+}
+
+function aimTip(button) {
+  if (button === tipButton) return;
+  window.clearTimeout(tipTimer);
+  const shown = !tip.hidden;
+  tipButton = button;
+  const wait = shown || tipWarm ? 0 : 420;
+  tipTimer = window.setTimeout(() => {
+    if (tipButton === button) showTip(button);
+  }, wait);
+}
+
+topbar.addEventListener("mousemove", (event) => {
+  const button = iconButtonAt(event.clientX, event.clientY);
+  if (!button) {
+    if (tipButton) hideTip(true);
+    return;
+  }
+  aimTip(button);
+});
+topbar.addEventListener("mouseleave", () => hideTip(true));
+topbar.addEventListener("focusin", (event) => {
+  const button = event.target.closest(".icon-btn");
+  if (!button) return;
+  window.clearTimeout(tipTimer);
+  tipButton = button;
+  showTip(button);
+});
+topbar.addEventListener("focusout", (event) => {
+  const button = event.target.closest(".icon-btn");
+  if (button && button === tipButton) hideTip(false);
+});
+window.addEventListener("pointerdown", () => hideTip(false));
+window.addEventListener("scroll", () => hideTip(false), true);
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideTip(false);
 });
 
 window.Misio = {

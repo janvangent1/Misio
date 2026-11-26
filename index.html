@@ -24,13 +24,13 @@
       </div>
       <p id="status" class="status" role="status"></p>
       <div class="file-actions" role="toolbar" data-ui-label="file" aria-label="File">
-        <button id="new-doc" type="button" data-ui="new">New</button>
-        <button id="open-doc" type="button" data-ui="open">Open</button>
-        <button id="save-doc" type="button" data-ui="save">Save</button>
-        <button id="import-visio" type="button" data-ui="import-visio" data-ui-title="import-visio-title" title="Import a Visio drawing (.vsdx)">Import Visio</button>
-        <button id="export-visio" type="button" data-ui="export-visio" data-ui-title="export-visio-title" title="Export a Visio drawing (.vsdx)">Export Visio</button>
-        <button id="export-svg" type="button" data-ui="export-svg">Export SVG</button>
-        <button id="export-pdf" type="button" data-ui="export-pdf" data-ui-title="export-pdf-title" title="Open a one-page sheet and print it to PDF">Export PDF</button>
+        <button id="new-doc" class="icon-btn" type="button" data-ui-label="new" data-ui-title="new" title="New" aria-label="New"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v8M8 12h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <button id="open-doc" class="icon-btn" type="button" data-ui-label="open" data-ui-title="open" title="Open" aria-label="Open"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5V6a2 2 0 0 1 2-2h4.2l1.8 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
+        <button id="save-doc" class="icon-btn" type="button" data-ui-label="save" data-ui-title="save" title="Save" aria-label="Save"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M8 11l4 4 4-4M5 15.5v5h14v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="import-visio" class="icon-btn" type="button" data-ui-label="import-visio" data-ui-title="import-visio-title" title="Import a Visio drawing (.vsdx)" aria-label="Import Visio"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3.5" width="13" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 12h5.5M5.2 9.2 8 12 5.2 14.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="export-visio" class="icon-btn" type="button" data-ui-label="export-visio" data-ui-title="export-visio-title" title="Export a Visio drawing (.vsdx)" aria-label="Export Visio"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3.5" width="13" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 12h5.5M18.8 9.2 21.6 12l-2.8 2.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="export-svg" class="icon-btn" type="button" data-ui-label="export-svg" data-ui-title="export-svg" title="Export SVG" aria-label="Export SVG"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c3.2-7 5.5-1.5 8.5-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M11.5 9H18M15.2 6.2 18 9l-2.8 2.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="export-pdf" class="icon-btn" type="button" data-ui-label="export-pdf" data-ui-title="export-pdf-title" title="Print every page and save it as PDF" aria-label="Export PDF"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 4H10l4 4v9.5a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 3 17.5v-12A1.5 1.5 0 0 1 4.5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 4v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M15 12.5h5.5M17.7 9.7 20.5 12.5l-2.8 2.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button id="report" type="button" data-ui="report" data-ui-title="report-title" title="Send a bug or a request">Report</button>
         <span class="sep" aria-hidden="true"></span>
         <select id="lang" data-ui-label="language" aria-label="Language">
@@ -44,8 +44,8 @@
       </div>
     </div>
     <div class="tools" role="toolbar" data-ui-label="tools" aria-label="Tools">
-      <button id="tool-select" type="button" aria-pressed="true" data-ui="select" data-ui-title="select-title" title="Select (V)">Select</button>
-      <button id="tool-connect" type="button" aria-pressed="false" data-ui="connector" data-ui-title="connector-title" title="Connector (C)">Connector</button>
+      <button id="tool-select" class="icon-btn" type="button" aria-pressed="true" data-ui-label="select" data-ui-title="select-title" title="Select (V)" aria-label="Select"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.2 3.2v15.2l3.3-4 2.9 4.6 1.7-.9-2.9-4.5h4.8z" fill="currentColor"/></svg></button>
+      <button id="tool-connect" class="icon-btn" type="button" aria-pressed="false" data-ui-label="connector" data-ui-title="connector-title" title="Connector (C)" aria-label="Connector"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h13M13 7.2 18.8 12 13 16.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <select id="connector-ends" data-ui-label="ends-label" data-ui-title="ends-title" aria-label="Connector ends" title="Arrow on new connectors. With a connector selected, this changes that connector.">
         <option value="auto" data-ui="ends-auto">Automatic</option>
         <option value="none" data-ui="ends-none">No arrow</option>
@@ -62,13 +62,41 @@
         <button type="button" class="connector-swatch" data-color="#a894d4" data-ui-title="lane-color-violet" title="Violet" style="background:#a894d4"></button>
         <input id="connector-color" type="color" value="#1c1915" data-ui-label="connector-color-custom" data-ui-title="connector-color-custom" aria-label="Custom connector color" title="Custom connector color">
       </div>
-      <button id="tool-bus" type="button" aria-pressed="false" data-ui="bus-tool" data-ui-title="bus-title" title="Bus (B). Drag a bar, then drop a symbol on it.">Bus</button>
+      <div id="shape-color-wrap" class="lane-color" hidden>
+        <span data-ui="shape-fill">Fill</span>
+        <button type="button" class="shape-swatch" data-color="" data-ui-title="shape-fill-default" title="Default (paper)" style="background:#fffcf7"></button>
+        <button type="button" class="shape-swatch" data-color="#184e86" data-ui-title="connector-color-blue" title="Blue" style="background:#184e86"></button>
+        <button type="button" class="shape-swatch" data-color="#70ad47" data-ui-title="lane-color-green" title="Green" style="background:#70ad47"></button>
+        <button type="button" class="shape-swatch" data-color="#e2b15a" data-ui-title="lane-color-amber" title="Amber" style="background:#e2b15a"></button>
+        <button type="button" class="shape-swatch" data-color="#e08b8b" data-ui-title="lane-color-rose" title="Rose" style="background:#e08b8b"></button>
+        <button type="button" class="shape-swatch" data-color="#a894d4" data-ui-title="lane-color-violet" title="Violet" style="background:#a894d4"></button>
+        <input id="shape-fill" type="color" value="#fffcf7" data-ui-label="shape-fill-custom" data-ui-title="shape-fill-custom" aria-label="Custom fill color" title="Custom fill color">
+        <span class="sep" aria-hidden="true"></span>
+        <span data-ui="shape-line">Line</span>
+        <button type="button" class="line-swatch" data-color="" data-ui-title="shape-line-default" title="Default (black)" style="background:#1c1915"></button>
+        <button type="button" class="line-swatch" data-color="#184e86" data-ui-title="connector-color-blue" title="Blue" style="background:#184e86"></button>
+        <button type="button" class="line-swatch" data-color="#70ad47" data-ui-title="lane-color-green" title="Green" style="background:#70ad47"></button>
+        <button type="button" class="line-swatch" data-color="#e2b15a" data-ui-title="lane-color-amber" title="Amber" style="background:#e2b15a"></button>
+        <button type="button" class="line-swatch" data-color="#e08b8b" data-ui-title="lane-color-rose" title="Rose" style="background:#e08b8b"></button>
+        <button type="button" class="line-swatch" data-color="#a894d4" data-ui-title="lane-color-violet" title="Violet" style="background:#a894d4"></button>
+        <input id="shape-line" type="color" value="#1c1915" data-ui-label="shape-line-custom" data-ui-title="shape-line-custom" aria-label="Custom line color" title="Custom line color">
+        <span class="sep" aria-hidden="true"></span>
+        <span data-ui="shape-text">Text</span>
+        <button type="button" class="text-swatch" data-color="" data-ui-title="shape-text-default" title="Automatic" style="background:#1c1915"></button>
+        <button type="button" class="text-swatch" data-color="#ffffff" data-ui-title="shape-text-white" title="White" style="background:#ffffff"></button>
+        <button type="button" class="text-swatch" data-color="#184e86" data-ui-title="connector-color-blue" title="Blue" style="background:#184e86"></button>
+        <button type="button" class="text-swatch" data-color="#70ad47" data-ui-title="lane-color-green" title="Green" style="background:#70ad47"></button>
+        <button type="button" class="text-swatch" data-color="#e2b15a" data-ui-title="lane-color-amber" title="Amber" style="background:#e2b15a"></button>
+        <button type="button" class="text-swatch" data-color="#e08b8b" data-ui-title="lane-color-rose" title="Rose" style="background:#e08b8b"></button>
+        <input id="shape-ink" type="color" value="#1c1915" data-ui-label="shape-text-custom" data-ui-title="shape-text-custom" aria-label="Custom text color" title="Custom text color">
+      </div>
+      <button id="tool-bus" class="icon-btn" type="button" aria-pressed="false" data-ui-label="bus-tool" data-ui-title="bus-title" title="Bus (B). Drag a bar, then drop a symbol on it." aria-label="Bus"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5h18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M8 11.5v5.5M16 11.5v5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <span class="sep" aria-hidden="true"></span>
-      <button id="undo" type="button" data-ui="undo" data-ui-title="undo-title" title="Undo (Ctrl+Z)" disabled>Undo</button>
-      <button id="redo" type="button" data-ui="redo" data-ui-title="redo-title" title="Redo (Ctrl+Y)" disabled>Redo</button>
+      <button id="undo" class="icon-btn" type="button" data-ui-label="undo" data-ui-title="undo-title" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5 4.5 11l4.5 4.5M5.2 11H13a4.5 4.5 0 0 1 0 9H11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="redo" class="icon-btn" type="button" data-ui-label="redo" data-ui-title="redo-title" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6.5 19.5 11l-4.5 4.5M18.8 11H11a4.5 4.5 0 0 0 0 9h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <span class="sep" aria-hidden="true"></span>
-      <button id="arrange" type="button" data-ui="arrange" data-ui-title="arrange-title" title="Arrange shapes and connectors (Ctrl+Shift+L)">Arrange</button>
-      <button id="lane" type="button" data-ui="lane" data-ui-title="lane-title" title="Add a swimlane (L). Click again for the next row. Shift-click adds a column.">Swimlane</button>
+      <button id="arrange" class="icon-btn" type="button" data-ui-label="arrange" data-ui-title="arrange-title" title="Arrange shapes and connectors (Ctrl+Shift+L)" aria-label="Arrange"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="14" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="14" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button id="lane" class="icon-btn" type="button" data-ui-label="lane" data-ui-title="lane-title" title="Add a swimlane (L). Click again for the next row. Shift-click adds a column." aria-label="Swimlane"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="10.3" width="18" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="16.6" width="18" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
       <div id="lane-color-wrap" class="lane-color" hidden>
         <span data-ui="lane-color">Color</span>
         <button type="button" class="lane-swatch" data-color="" data-ui-title="lane-color-default" title="Default lane color" style="background:#e6eef6"></button>
@@ -79,17 +107,18 @@
         <button type="button" class="lane-swatch" data-color="#a894d4" data-ui-title="lane-color-violet" title="Violet" style="background:#a894d4"></button>
         <input id="lane-color" type="color" value="#e6eef6" data-ui-label="lane-color-custom" data-ui-title="lane-color-custom" aria-label="Custom lane color" title="Custom lane color">
       </div>
-      <button id="legend" type="button" data-ui="legend" data-ui-title="legend-title" title="Add a legend of the symbols on this page">Legend</button>
-      <button id="background" type="button" data-ui="background" data-ui-title="background-title" title="Place a picture behind the diagram. Drag it, stretch a corner, and Rotate turns it.">Image</button>
-      <button id="align-left" type="button" data-ui="align-left" data-ui-title="align-title" title="Align the left edges of the selected shapes">Align left</button>
-      <button id="space-even" type="button" data-ui="space" data-ui-title="space-title" title="Space the selected shapes evenly">Space</button>
-      <button id="snap" type="button" aria-pressed="true" data-ui="snap" data-ui-title="snap-title" title="Snap shapes and lines to the grid">Snap</button>
-      <button id="rotate" type="button" data-ui="rotate" data-ui-title="rotate-title" title="Turn the selected shapes a quarter turn (R). Shift-click turns the other way.">Rotate</button>
+      <button id="legend" class="icon-btn" type="button" data-ui-label="legend" data-ui-title="legend-title" title="Add a legend of the symbols on this page" aria-label="Legend"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 8h.01M8 12h.01M8 16h.01" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M11.2 8H16.5M11.2 12H16.5M11.2 16H15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button id="background" class="icon-btn" type="button" data-ui-label="background" data-ui-title="background-title" title="Place a picture behind the diagram. Drag it, stretch a corner, and Rotate turns it." aria-label="Image"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="9" r="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 16.5 8.5 13l3 2.2 2.4-1.8L20 17.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="align-left" class="icon-btn" type="button" data-ui-label="align-left" data-ui-title="align-title" title="Align the left edges of the selected shapes" aria-label="Align left"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16M8 7h12M8 12h8M8 17h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button id="space-even" class="icon-btn" type="button" data-ui-label="space" data-ui-title="space-title" title="Space the selected shapes evenly" aria-label="Space"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14M20 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="9" y="7" width="6" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button id="snap" class="icon-btn" type="button" aria-pressed="true" data-ui-label="snap" data-ui-title="snap-title" title="Snap shapes and lines to the grid" aria-label="Snap"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14V9.5a6 6 0 0 1 12 0V14M6 14v4M18 14v4M6 10h3M15 10h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="rotate" class="icon-btn" type="button" data-ui-label="rotate" data-ui-title="rotate-title" title="Turn the selected shapes a quarter turn (R). Shift-click turns the other way." aria-label="Rotate"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 1 1-2.4-5.7M21 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="format" class="icon-btn" type="button" data-ui-label="format" data-ui-title="format-title" title="Copy the fill, line, and text of the selection, then click a shape or connector. Double-click to keep painting. Ctrl+Shift+C copies, Ctrl+Shift+V pastes." aria-label="Format"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.2 4.2 19.8 8.8l-7.6 7.6c-.8.8-1.6 1.2-2.6 1.2-1.6 0-3 .8-4.2 2.2 1.2-.4 2.4-1.2 2.6-2.4.2-1.2-.2-2.2-1-3.2L15.2 4.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
       <span class="sep" aria-hidden="true"></span>
-      <button id="zoom-out" type="button" data-ui-title="zoom-out" title="Zoom out">−</button>
+      <button id="zoom-out" class="icon-btn" type="button" data-ui-label="zoom-out" data-ui-title="zoom-out" title="Zoom out" aria-label="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l5 5M8 11h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <span id="zoom-label">100%</span>
-      <button id="zoom-in" type="button" data-ui-title="zoom-in" title="Zoom in">+</button>
-      <button id="fit" type="button" data-ui="fit" data-ui-title="fit-title" title="Fit the diagram in the window">Fit</button>
+      <button id="zoom-in" class="icon-btn" type="button" data-ui-label="zoom-in" data-ui-title="zoom-in" title="Zoom in" aria-label="Zoom in"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l5 5M11 8v6M8 11h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button id="fit" class="icon-btn" type="button" data-ui-label="fit" data-ui-title="fit-title" title="Fit the diagram in the window" aria-label="Fit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
   </header>
   <dialog id="report-dialog" class="report-dialog">
@@ -184,11 +213,15 @@
       <p class="hint" data-ui="hint">Drag a shape onto the page. Ctrl-click or Shift-click selects several, and dragging one moves them together. Ctrl+C, Ctrl+V, and Ctrl+D copy them. Drop a symbol on a bus to add a tap. Double-click to edit text.</p>
       <a class="admin-link" href="admin.html" data-ui="admin" data-ui-title="admin-title" title="Use, errors, and reports">Admin</a>
     </aside>
-    <div id="canvas-wrap" class="canvas-wrap">
-      <svg id="canvas" data-ui-label="canvas" aria-label="Diagram canvas"></svg>
-      <textarea id="text-editor" rows="2" hidden spellcheck="false" data-ui-label="diagram-text" aria-label="Diagram text"></textarea>
+    <div class="canvas-column">
+      <div id="canvas-wrap" class="canvas-wrap">
+        <svg id="canvas" data-ui-label="canvas" aria-label="Diagram canvas"></svg>
+        <textarea id="text-editor" rows="2" hidden spellcheck="false" data-ui-label="diagram-text" aria-label="Diagram text"></textarea>
+      </div>
+      <div id="page-tabs" class="page-tabs" role="tablist"></div>
     </div>
   </div>
+  <div id="tip" class="tip" role="tooltip" hidden></div>
   <script src="lang.js"></script>
   <script src="arei.js"></script>
   <script src="network.js"></script>
