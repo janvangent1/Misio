@@ -42,9 +42,9 @@ Then open `https://misio.jbouquet.be`.
 ## Deploy from this PC
 
 ```powershell
-py -3 -m venv deploy/.venv
-deploy/.venv/Scripts/python -m pip install -r deploy/requirements.txt
-deploy/.venv/Scripts/python deploy/deploy_misio.py
+py -3 -m venv .venv
+.venv/Scripts/python -m pip install -r deploy/requirements.txt
+.venv/Scripts/python deploy/deploy_misio.py
 ```
 
 Fill in the Pi's SSH host, user, and password (or a key). **Deploy and start** uploads the site and installs the service.
@@ -55,7 +55,7 @@ The window remembers the last settings in `deploy/deploy_config.json`, including
 
 ## What gets uploaded
 
-`serve.py`, `admin.html`, `index.html`, `styles.css`, `app.js`, `lang.js`, `arei.js`, `network.js`, `schematic.js`, `visio.js`, `favicon.svg`, `favicon.ico`, and `eendraadschema.json`.
+`serve.py`, `admin.html`, `index.html`, `styles.css`, `app.js`, `lang.js`, `arei.js`, `network.js`, `schematic.js`, `visio.js`, `favicon.svg`, and `favicon.ico`.
 
 `misio.py` stays on the PC. It is the desktop launcher.
 

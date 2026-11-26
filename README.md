@@ -92,7 +92,7 @@ Drag a shape from the list onto the page. Positions snap to a 20-pixel grid.
 | Select (V) | move a shape, or resize it from a corner |
 | Snap | on by default. Shapes and lines sit on the grid. Turn it off to drag continuously. |
 | Rotate (R) | turn the selected shapes a quarter turn. Shift-click, or Shift+R, turns the other way. |
-| Connector (C) | drag from a port to a port. The menu beside it sets no arrow, one arrow, or two arrows. Automatic keeps one arrow on a flowchart and none on an AREI wire. Select a connector and use Color for the line and Text for the label. With no color chosen, both stay black. Drag a segment of a selected connector to bend it. Drag a round end handle onto another shape to reconnect that end. |
+| Connector (C) | drag from a port to a port. The menu beside it sets no arrow, one arrow, or two arrows. Automatic keeps one arrow on a flowchart and none on an AREI wire. Select a connector and use Color for the line and Text for the label. The line can be thin, normal, or thick, and it can be dashed. With no color chosen, both stay black. Drag a segment to move that part of the route. Drag the segment that leaves or enters a shape to add another elbow, so one connector can hold several. Drag a round end handle onto another shape to reconnect that end. |
 | Bus (B) | drag a horizontal bar. Drop a symbol on the bar to add a tap and a wire. |
 | Ctrl-click or Shift-click | add or remove a shape. Hold Ctrl and drag a box to select everything inside it. Drag one selected shape and the others move with it. |
 | Align | line the selection up on the left, center, right, top, middle, or bottom. Same width and same height copy the last selected shape. |
@@ -110,7 +110,7 @@ Drag a shape from the list onto the page. Positions snap to a 20-pixel grid.
 | Space + drag | pan the page. The middle mouse button pans too. |
 | Wheel, + and − | zoom |
 | Fit | fit the whole diagram in the window |
-| Arrange | lay the flowchart out from top to bottom (Ctrl+Shift+L). Swimlanes stay where they are. A stored connector bend is cleared. |
+| Arrange | lay the flowchart out from top to bottom (Ctrl+Shift+L). Swimlanes stay where they are. A stored connector route is cleared. |
 | Swimlane | add a process lane (L). Click again for the next row. Shift-click, or Shift+L, adds a column. Double-click the name to rename it. Select a lane and use Color to give that lane its own color. Steps inside the lane move with it. |
 | New symbol | under the shape list. Draw with line, rectangle, ellipse, circle, polyline, or dot. Fill and Thick style a shape. Text is typed on the pad. Connector sets where a wire attaches: drag it, click it to change the side the wire leaves, and Shift-click removes it. Image places a picture behind that symbol. The wheel zooms the pad, and zooming out past the whole symbol makes the icon larger, up to four times. The right mouse button moves the view. Snap joins a stroke to the grid or to a nearby stroke. Undo and Redo are on the pad. Save puts it in the Custom group for everyone on that server. |
 | Legend | add a key of every symbol used on the page, in the bottom right corner. Click it again to refresh the key. |
@@ -118,7 +118,7 @@ Drag a shape from the list onto the page. Positions snap to a 20-pixel grid.
 | Language | English, Nederlands, or Français. Buttons, messages, shape names, and the legend follow the choice. Text you type on a shape stays as you wrote it. English is the default. |
 | Undo / Redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
 | New / Open / Save | a Misio JSON file. Save is also Ctrl+S. Every page is in the file. |
-| Import Visio | open a `.vsdx` file. Each Visio page becomes its own tab. A drawing exported here comes back intact. |
+| Import Visio | open a `.vsdx` file. Each Visio page becomes its own tab. A drawing exported here comes back intact. The elbows of a connector come in with it. |
 | Export Visio | download a `.vsdx` file Visio can open, one page per tab. Flowchart shapes stay shapes. Other symbols are drawn as pictures, and the Misio drawing is kept inside the file. |
 | Export SVG | download every page as misio.svg. One page is a single drawing. Several pages are stacked, with the tab name above each one. |
 | Export PDF | open one print sheet per page, with the tab name as the title, and print it. Choose Save as PDF. |
@@ -193,7 +193,7 @@ version: 1 for one page, 2 when there are several
 page: the open tab
 pages: each page has a name, shapes, connectors, and an optional background
 shapes: id, type, x, y, w, h, text, optionally rotation (`90`, `180`, or `270`), flipX, flipY, fill, line, ink, noFill, noLine, dashed, weight, valign (`top` or `bottom`), halign (`left` or `right`), fontSize, radius, and image. A swimlane uses axis (`row` or `column`) and color (`#rrggbb`). A custom symbol also keeps its own copy: name, extent, strokes (line, rectangle, ellipse, polyline, or text), an optional picture, and connection points
-connectors: id, fromId, fromPort, toId, toPort, text, and optionally ends (`none`, `end`, or `both`), color, ink, dashed, and bend (`{ axis: "h", y }` or `{ axis: "v", x }`)
+connectors: id, fromId, fromPort, toId, toPort, text, and optionally ends (`none`, `end`, or `both`), color, ink, dashed, weight (`1` thin or `3` thick; normal is omitted), elbows (page points the route passes through), and an older single bend (`{ axis: "h", y }` or `{ axis: "v", x }`)
 background: an optional picture, with x, y, w, h, optionally rotation (`90`, `180`, or `270`), and front when the picture sits over the diagram
 ```
 

@@ -943,6 +943,161 @@ function readMasters(bytes) {
   return { masters, connectorIds };
 }
 
+function localOnParent(shape, localX, localY) {
+  const width = Math.abs(numberOr(cellOf(shape, "Width"), 0));
+  const height = Math.abs(numberOr(cellOf(shape, "Height"), 0));
+  const pinX = numberOr(cellOf(shape, "PinX"), 0);
+  const pinY = numberOr(cellOf(shape, "PinY"), 0);
+  const locPinX = numberOr(cellOf(shape, "LocPinX"), width / 2);
+  const locPinY = numberOr(cellOf(shape, "LocPinY"), height / 2);
+  const angle = numberOr(cellOf(shape, "Angle"), 0);
+  let x = localX - locPinX;
+  let y = localY - locPinY;
+  if (cellOf(shape, "FlipX") === "1") x = -x;
+  if (cellOf(shape, "FlipY") === "1") y = -y;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return { x: pinX + x * cos - y * sin, y: pinY + x * sin + y * cos };
+}
+
+function chainToPage(chain, localX, localY) {
+  let point = { x: localX, y: localY };
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    point = localOnParent(chain[index], point.x, point.y);
+  }
+  return point;
+}
+
+function rowCell(row, name) {
+  for (const cell of row.children) {
+    if (cell.localName === "Cell" && cell.getAttribute("N") === name) {
+      return { v: cell.getAttribute("V") || "", f: cell.getAttribute("F") || "" };
+    }
+  }
+  return { v: "", f: "" };
+}
+
+function rowNumber(row, name, width, height) {
+  const cell = rowCell(row, name);
+  if (cell.v !== "") {
+    const value = Number(cell.v);
+    if (Number.isFinite(value)) return value;
+  }
+  const widthMatch = cell.f.match(/^Width\*([+-]?\d+(?:\.\d+)?)$/);
+  if (widthMatch) return width * Number(widthMatch[1]);
+  const heightMatch = cell.f.match(/^Height\*([+-]?\d+(?:\.\d+)?)$/);
+  if (heightMatch) return height * Number(heightMatch[1]);
+  return NaN;
+}
+
+function parsePolyline(formula, width, height) {
+  const match = String(formula || "").match(/POLYLINE\s*\(([^)]*)\)/i);
+  if (!match) return [];
+  const nums = match[1].split(",").map((part) => Number(part.trim())).filter((value) => Number.isFinite(value));
+  if (nums.length < 4) return [];
+  const relative = nums[1] === 0;
+  const points = [];
+  for (let index = 2; index + 1 < nums.length; index += 2) {
+    const x = nums[index];
+    const y = nums[index + 1];
+    points.push(relative ? { x: x * width, y: y * height } : { x, y });
+  }
+  return points;
+}
+
+function lineSections(shape) {
+  const sections = [];
+  for (const section of shape.children) {
+    if (section.localName !== "Section" || section.getAttribute("N") !== "Geometry") continue;
+    let noLine = false;
+    let noFill = false;
+    const rows = [];
+    for (const child of section.children) {
+      if (child.localName === "Cell" && child.getAttribute("N") === "NoLine" && child.getAttribute("V") === "1") noLine = true;
+      if (child.localName === "Cell" && child.getAttribute("N") === "NoFill" && child.getAttribute("V") === "1") noFill = true;
+      if (child.localName === "Row") rows.push(child);
+    }
+    if (!noLine && rows.length) sections.push({ rows, noFill });
+  }
+  const lines = sections.filter((section) => section.noFill);
+  return (lines.length ? lines : sections).map((section) => section.rows);
+}
+
+function sectionLocals(shape, rows) {
+  const width = Math.abs(numberOr(cellOf(shape, "Width"), 0));
+  const height = Math.abs(numberOr(cellOf(shape, "Height"), 0));
+  const points = [];
+  for (const row of rows) {
+    const kind = row.getAttribute("T") || "";
+    if (kind === "PolylineTo") {
+      const cell = rowCell(row, "A");
+      points.push(...parsePolyline(cell.f || cell.v, width, height));
+    }
+    const x = rowNumber(row, "X", width, height);
+    const y = rowNumber(row, "Y", width, height);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const relative = kind.indexOf("Rel") === 0;
+    points.push(relative ? { x: x * width, y: y * height } : { x, y });
+  }
+  return points;
+}
+
+function geometryChain(shape, ancestors) {
+  const chain = ancestors.concat([shape]);
+  let best = null;
+  for (const rows of lineSections(shape)) {
+    const local = sectionLocals(shape, rows);
+    if (!best || local.length > best.local.length) best = { chain, local };
+  }
+  if (best && best.local.length >= 2) return best;
+  for (const child of shape.children) {
+    const shapes = child.localName === "Shapes"
+      ? [...child.children].filter((node) => node.localName === "Shape")
+      : child.localName === "Shape" ? [child] : [];
+    for (const grand of shapes) {
+      const found = geometryChain(grand, chain);
+      if (found && (!best || found.local.length > best.local.length)) best = found;
+    }
+  }
+  return best && best.local.length >= 2 ? best : null;
+}
+
+function routeHasBend(points) {
+  if (!points || points.length < 3) return false;
+  const a = points[0];
+  const b = points[points.length - 1];
+  const span = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const point = points[index];
+    const dist = Math.abs((b.x - a.x) * (a.y - point.y) - (a.x - point.x) * (b.y - a.y)) / span;
+    if (dist > 3) return true;
+  }
+  return false;
+}
+
+function orientRoute(points, x1, y1, x2, y2) {
+  if (!points || points.length < 2) return points || [];
+  const first = points[0];
+  const begin = Math.hypot(first.x - x1, first.y - y1);
+  const end = Math.hypot(first.x - x2, first.y - y2);
+  return end + 1 < begin ? points.slice().reverse() : points;
+}
+
+function connectorRoute(shape, pageWidth, pageHeight) {
+  const found = geometryChain(shape, []);
+  if (!found) return [];
+  const pixels = [];
+  for (const local of found.local) {
+    const page = chainToPage(found.chain, local.x, local.y);
+    const point = toPixel(pageWidth, pageHeight, page.x, page.y);
+    const last = pixels[pixels.length - 1];
+    if (!last || Math.hypot(last.x - point.x, last.y - point.y) > 0.5) {
+      pixels.push({ x: Math.round(point.x * 10) / 10, y: Math.round(point.y * 10) / 10 });
+    }
+  }
+  return pixels;
+}
+
 async function readPage(bytes, pageWidth, pageHeight, catalog, theme) {
   const prefix = (theme && theme.prefix) || "";
   const doc = parseXml(bytes);
@@ -1066,6 +1221,7 @@ async function readPage(bytes, pageWidth, pageHeight, catalog, theme) {
         y2: end.y,
         beginArrow: arrowValue(shape, masterShape, "BeginArrow"),
         endArrow: arrowValue(shape, masterShape, "EndArrow"),
+        route: connectorRoute(shape, pageWidth, pageHeight),
       });
     } else shapes.push(box);
   }
@@ -1113,12 +1269,15 @@ async function readPage(bytes, pageWidth, pageHeight, catalog, theme) {
       text: line.text,
       color: line.line,
       dashed: line.dashed,
+      weight: line.weight,
       x1,
       y1,
       x2,
       y2,
     };
     if (ends) link.ends = ends;
+    const routed = orientRoute(line.route, x1, y1, x2, y2);
+    if (routeHasBend(routed)) link.points = routed;
     links.push(link);
   }
   return { shapes, connectors: links };
@@ -1141,6 +1300,12 @@ function fitForeign(shapes, connectors) {
     connector.y1 *= scale;
     connector.x2 *= scale;
     connector.y2 *= scale;
+    if (Array.isArray(connector.points)) {
+      for (const point of connector.points) {
+        point.x *= scale;
+        point.y *= scale;
+      }
+    }
   }
 }
 
@@ -1572,6 +1737,7 @@ function buildPage(sheet, mediaFiles, nextImage) {
       ink: connector.ink || "",
       noFill: true,
       dashed: Boolean(connector.dashed),
+      weight: Number(connector.weight) > 0 ? Number(connector.weight) / PX_PER_INCH : 1.5 / PX_PER_INCH,
       geometry: line.geometry,
       arrows,
       misioType: "",

@@ -1,0 +1,102 @@
+{
+  "app": "Misio",
+  "title": "Misio",
+  "version": 2,
+  "page": 1,
+  "pages": [
+    {
+      "name": "Flow",
+      "shapes": [
+        {"id": "f-start", "type": "terminator", "x": 40, "y": 40, "w": 160, "h": 64, "text": "Start", "fill": "#184e86", "ink": "#ffffff", "weight": 3},
+        {"id": "f-review", "type": "process", "x": 280, "y": 40, "w": 160, "h": 80, "text": "Review", "fill": "#70ad47", "line": "#184e86", "dashed": true, "weight": 1},
+        {"id": "f-decide", "type": "decision", "x": 520, "y": 20, "w": 150, "h": 110, "text": "Approve?", "line": "#e08b8b", "ink": "#e08b8b"},
+        {"id": "f-yes", "type": "process", "x": 760, "y": 20, "w": 160, "h": 80, "text": "Approved", "fill": "#70ad47", "ink": "#ffffff"},
+        {"id": "f-no", "type": "process", "x": 520, "y": 220, "w": 160, "h": 80, "text": "Rejected", "fill": "#e08b8b", "ink": "#ffffff", "weight": 3},
+        {"id": "f-archive", "type": "subprocess", "x": 760, "y": 200, "w": 170, "h": 80, "text": "Archive", "fill": "#a894d4", "rotation": 90},
+        {"id": "f-doc", "type": "document", "x": 40, "y": 200, "w": 150, "h": 96, "text": "Report\nA & B <C>", "valign": "top", "halign": "left", "fontSize": 18},
+        {"id": "f-data", "type": "data", "x": 240, "y": 220, "w": 160, "h": 72, "text": "Input", "fill": "#e2b15a", "radius": 16},
+        {"id": "f-db", "type": "database", "x": 40, "y": 380, "w": 120, "h": 100, "text": "Store", "flipX": true, "line": "#184e86"},
+        {"id": "f-prep", "type": "preparation", "x": 220, "y": 380, "w": 160, "h": 72, "text": "Setup", "flipY": true, "noFill": true},
+        {"id": "f-manual", "type": "manual", "x": 440, "y": 380, "w": 160, "h": 76, "text": "Form", "noLine": true, "fill": "#fffcf7"},
+        {"id": "f-delay", "type": "delay", "x": 660, "y": 380, "w": 140, "h": 64, "text": "Wait", "dashed": true, "weight": 3, "ink": "#184e86"},
+        {"id": "f-off", "type": "offpage", "x": 40, "y": 540, "w": 140, "h": 64, "text": "Page 2", "rotation": 180},
+        {"id": "f-on", "type": "onpage", "x": 240, "y": 540, "w": 72, "h": 72, "text": "1", "fill": "#184e86", "ink": "#ffffff"},
+        {"id": "f-note", "type": "text", "x": 400, "y": 540, "w": 220, "h": 64, "text": "Café — note", "fontSize": 20, "halign": "right", "valign": "bottom"},
+        {"id": "f-bare", "type": "text", "x": 680, "y": 540, "w": 160, "h": 48, "text": "Floating", "bare": true},
+        {"id": "f-turn", "type": "process", "x": 880, "y": 40, "w": 160, "h": 80, "text": "Turned", "rotation": 270, "fill": "#e2b15a", "weight": 1}
+      ],
+      "connectors": [
+        {"id": "f-c1", "fromId": "f-start", "fromPort": "right", "toId": "f-review", "toPort": "left", "text": "next", "ends": "end", "color": "#184e86", "ink": "#184e86"},
+        {"id": "f-c2", "fromId": "f-review", "fromPort": "right", "toId": "f-decide", "toPort": "left", "text": "check", "ends": "both", "color": "#e08b8b", "ink": "#ffffff", "dashed": true, "weight": 3, "elbows": [{"x": 470, "y": 80}, {"x": 470, "y": 160}, {"x": 500, "y": 160}]},
+        {"id": "f-c3", "fromId": "f-decide", "fromPort": "bottom", "toId": "f-no", "toPort": "top", "text": "no", "ends": "none", "bend": {"axis": "h", "y": 180}},
+        {"id": "f-c4", "fromId": "f-decide", "fromPort": "right", "toId": "f-yes", "toPort": "left", "text": "yes", "ends": "end", "color": "#70ad47", "weight": 1, "elbows": [{"x": 700, "y": 75}, {"x": 700, "y": 60}]},
+        {"id": "f-c5", "fromId": "f-yes", "fromPort": "bottom", "toId": "f-archive", "toPort": "top", "text": "file", "ends": "end"},
+        {"id": "f-c6", "fromId": "f-data", "fromPort": "left", "toId": "f-doc", "toPort": "right", "text": "attach", "ends": "both", "dashed": true, "color": "#e2b15a", "ink": "#184e86"},
+        {"id": "f-c7", "fromId": "f-prep", "fromPort": "right", "toId": "f-manual", "toPort": "left", "text": "", "ends": "none", "weight": 3},
+        {"id": "f-c8", "fromId": "f-db", "fromPort": "right", "toId": "f-prep", "toPort": "left", "text": "load", "color": "#a894d4", "dashed": true, "weight": 1},
+        {"id": "f-c9", "fromId": "f-off", "fromPort": "right", "toId": "f-on", "toPort": "left", "text": "jump", "ends": "end", "elbows": [{"x": 200, "y": 572}, {"x": 200, "y": 500}, {"x": 230, "y": 500}]},
+        {"id": "f-c10", "fromId": "f-delay", "fromPort": "top", "toId": "f-no", "toPort": "right", "text": "later", "ends": "end", "color": "#184e86", "weight": 3, "dashed": true}
+      ]
+    },
+    {
+      "name": "Installation",
+      "shapes": [
+        {"id": "i-lane", "type": "lane", "x": 40, "y": 40, "w": 520, "h": 180, "text": "Power", "axis": "row", "color": "#184e86"},
+        {"id": "i-col", "type": "lane", "x": 600, "y": 40, "w": 180, "h": 460, "text": "Lighting", "axis": "column", "color": "#e2b15a"},
+        {"id": "i-key", "type": "legend", "x": 820, "y": 40, "w": 240, "h": 180, "text": "arei-ac\narei-fuse\narei-breaker\narei-rcd\narei-socket\narei-light\narei-board\ncustom-0123456789abcdef"},
+        {"id": "i-bus", "type": "bus", "x": 40, "y": 260, "w": 480, "h": 40, "text": "Busbar"},
+        {"id": "i-ac", "type": "arei-ac", "x": 60, "y": 340, "w": 100, "h": 80, "text": "Supply", "line": "#184e86", "weight": 3},
+        {"id": "i-fuse", "type": "arei-fuse", "x": 220, "y": 340, "w": 120, "h": 80, "text": "gG 16A", "dashed": true, "fill": "#e2b15a"},
+        {"id": "i-breaker", "type": "arei-breaker", "x": 400, "y": 320, "w": 90, "h": 120, "text": "C16", "weight": 1, "line": "#e08b8b"},
+        {"id": "i-rcd", "type": "arei-rcd", "x": 60, "y": 480, "w": 100, "h": 120, "text": "30mA", "ink": "#184e86", "fontSize": 14, "valign": "bottom"},
+        {"id": "i-socket", "type": "arei-socket", "x": 220, "y": 500, "w": 100, "h": 100, "text": "Kitchen", "fill": "#70ad47", "rotation": 90},
+        {"id": "i-light", "type": "arei-light", "x": 620, "y": 200, "w": 100, "h": 100, "text": "Hall", "fill": "#e2b15a", "ink": "#1c1915"},
+        {"id": "i-board", "type": "arei-board", "x": 400, "y": 480, "w": 120, "h": 100, "text": "Board", "noFill": true, "line": "#184e86"},
+        {"id": "i-meter", "type": "custom-0123456789abcdef", "x": 820, "y": 260, "w": 120, "h": 140, "text": "Meter", "fill": "#e2b15a", "line": "#184e86", "weight": 3, "symbol": {"name": "kWh meter", "extent": 40, "strokes": [{"kind": "ellipse", "x": 4, "y": 4, "w": 32, "h": 32, "fill": true}, {"kind": "line", "x1": 20, "y1": 8, "x2": 28, "y2": 20, "weight": 2}, {"kind": "polyline", "closed": true, "points": [{"x": 12, "y": 28}, {"x": 28, "y": 28}, {"x": 20, "y": 36}]}, {"kind": "text", "x": 14, "y": 22, "text": "kWh", "size": 6}], "ports": [{"id": "n1", "x": 0, "y": 20, "dir": "left"}, {"id": "n2", "x": 40, "y": 20, "dir": "right"}]}},
+        {"id": "i-photo", "type": "process", "x": 820, "y": 440, "w": 160, "h": 100, "text": "Photo", "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "flipX": true, "fill": "#fffcf7"}
+      ],
+      "connectors": [
+        {"id": "i-c1", "fromId": "i-ac", "fromPort": "right", "toId": "i-fuse", "toPort": "left", "text": "in", "ends": "none", "color": "#184e86", "weight": 3},
+        {"id": "i-c2", "fromId": "i-fuse", "fromPort": "right", "toId": "i-board", "toPort": "left", "text": "protect", "ends": "end", "dashed": true, "color": "#e08b8b", "weight": 1},
+        {"id": "i-c3", "fromId": "i-breaker", "fromPort": "bottom", "toId": "i-board", "toPort": "top", "text": "", "ends": "none", "elbows": [{"x": 445, "y": 460}, {"x": 460, "y": 460}]},
+        {"id": "i-c4", "fromId": "i-rcd", "fromPort": "bottom", "toId": "i-light", "toPort": "left", "text": "hall", "ends": "both", "color": "#70ad47", "ink": "#184e86"},
+        {"id": "i-c5", "fromId": "i-board", "fromPort": "right", "toId": "i-socket", "toPort": "left", "text": "kitchen", "ends": "end", "weight": 3, "dashed": true},
+        {"id": "i-c6", "fromId": "i-breaker", "fromPort": "top", "toId": "i-meter", "toPort": "n1", "text": "measure", "ends": "end", "color": "#a894d4", "ink": "#ffffff"}
+      ]
+    },
+    {
+      "name": "Plant",
+      "shapes": [
+        {"id": "p-server", "type": "net-server", "x": 40, "y": 40, "w": 140, "h": 100, "text": "Server", "fill": "#184e86", "ink": "#ffffff", "weight": 3},
+        {"id": "p-router", "type": "net-router", "x": 260, "y": 40, "w": 140, "h": 100, "text": "Router", "line": "#70ad47", "dashed": true},
+        {"id": "p-firewall", "type": "net-firewall", "x": 480, "y": 40, "w": 140, "h": 100, "text": "Firewall", "fill": "#e08b8b", "ink": "#ffffff", "weight": 1},
+        {"id": "p-cloud", "type": "net-cloud", "x": 700, "y": 40, "w": 140, "h": 100, "text": "Cloud", "fill": "#a894d4", "rotation": 180},
+        {"id": "p-battery", "type": "veh-battery", "x": 40, "y": 220, "w": 140, "h": 80, "text": "Battery", "fill": "#e2b15a", "line": "#1c1915"},
+        {"id": "p-fuse", "type": "veh-fuse", "x": 260, "y": 220, "w": 120, "h": 80, "text": "Fuse", "dashed": true, "weight": 3},
+        {"id": "p-comp", "type": "air-compressor", "x": 440, "y": 220, "w": 140, "h": 90, "text": "Compressor", "fill": "#70ad47", "ink": "#ffffff"},
+        {"id": "p-cyl", "type": "air-cylinder", "x": 660, "y": 220, "w": 160, "h": 80, "text": "Cylinder", "noFill": true, "line": "#184e86", "weight": 1},
+        {"id": "p-pump", "type": "h2o-pump", "x": 40, "y": 400, "w": 120, "h": 120, "text": "Pump", "fill": "#184e86", "ink": "#ffffff", "fontSize": 16, "halign": "left"},
+        {"id": "p-valve", "type": "h2o-valve", "x": 240, "y": 420, "w": 120, "h": 90, "text": "Stop", "line": "#e08b8b", "weight": 3, "flipY": true},
+        {"id": "p-tank", "type": "h2o-tank", "x": 440, "y": 400, "w": 120, "h": 140, "text": "Tank", "fill": "#e2b15a", "valign": "top"},
+        {"id": "p-note", "type": "text", "x": 640, "y": 420, "w": 200, "h": 80, "text": "Plant room\nlevel 2", "fontSize": 16, "valign": "top", "halign": "left"}
+      ],
+      "connectors": [
+        {"id": "p-c1", "fromId": "p-server", "fromPort": "right", "toId": "p-router", "toPort": "left", "text": "lan", "ends": "end", "color": "#184e86", "weight": 1},
+        {"id": "p-c2", "fromId": "p-router", "fromPort": "right", "toId": "p-firewall", "toPort": "left", "text": "wan", "ends": "both", "dashed": true, "weight": 3, "color": "#e08b8b", "ink": "#ffffff", "elbows": [{"x": 430, "y": 90}, {"x": 430, "y": 160}, {"x": 470, "y": 160}]},
+        {"id": "p-c3", "fromId": "p-firewall", "fromPort": "right", "toId": "p-cloud", "toPort": "left", "text": "uplink", "ends": "end", "color": "#a894d4"},
+        {"id": "p-c4", "fromId": "p-battery", "fromPort": "right", "toId": "p-fuse", "toPort": "left", "text": "12V", "ends": "none", "color": "#e2b15a", "weight": 3},
+        {"id": "p-c5", "fromId": "p-comp", "fromPort": "right", "toId": "p-cyl", "toPort": "left", "text": "air", "ends": "end", "dashed": true, "color": "#70ad47", "bend": {"axis": "v", "x": 620}},
+        {"id": "p-c6", "fromId": "p-pump", "fromPort": "bottom", "toId": "p-valve", "toPort": "top", "text": "flow", "ends": "end", "weight": 1, "color": "#184e86"},
+        {"id": "p-c7", "fromId": "p-valve", "fromPort": "right", "toId": "p-tank", "toPort": "left", "text": "fill", "ends": "both", "dashed": true, "weight": 3, "ink": "#e08b8b", "elbows": [{"x": 390, "y": 465}, {"x": 390, "y": 520}, {"x": 430, "y": 520}]}
+      ],
+      "background": {
+        "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "x": 20,
+        "y": 20,
+        "w": 900,
+        "h": 560,
+        "rotation": 90
+      }
+    }
+  ]
+}

@@ -256,8 +256,16 @@ function connectorRecord(connector) {
   const ink = laneHex(connector.ink);
   if (ink && ink !== CONNECTOR_INK) record.ink = ink;
   if (connector.dashed) record.dashed = true;
-  const bend = sanitizeBend(connector.bend);
-  if (bend) record.bend = bend;
+  const weight = Number(connector.weight);
+  if (Number.isFinite(weight) && weight >= 0.75 && weight <= 8 && Math.abs(weight - 1.5) > 0.2) {
+    record.weight = Math.round(weight * 10) / 10;
+  }
+  const elbows = sanitizeElbows(connector.elbows);
+  if (elbows.length) record.elbows = elbows;
+  else {
+    const bend = sanitizeBend(connector.bend);
+    if (bend) record.bend = bend;
+  }
   return record;
 }
 
@@ -714,19 +722,101 @@ function routeBent(start, startVec, end, endVec, bend) {
   return dedupe([start, p1, { x: p1.x, y }, { x: p2.x, y }, p2, end]);
 }
 
+function sanitizeElbows(raw) {
+  if (!Array.isArray(raw)) return [];
+  const points = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const x = Number(item.x);
+    const y = Number(item.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const point = { x, y };
+    const last = points[points.length - 1];
+    if (last && Math.hypot(last.x - point.x, last.y - point.y) <= 0.5) continue;
+    points.push(point);
+    if (points.length >= 48) break;
+  }
+  return points;
+}
+
+function elbowsOf(connector) {
+  return connector ? sanitizeElbows(connector.elbows) : [];
+}
+
+function cleanupRoute(points) {
+  const deduped = dedupe(points);
+  const result = [];
+  for (const point of deduped) {
+    const prev = result[result.length - 1];
+    if (prev && Math.hypot(prev.x - point.x, prev.y - point.y) <= 0.5) continue;
+    const before = result[result.length - 2];
+    if (prev && before) {
+      const sameX = Math.abs(before.x - prev.x) < 0.5 && Math.abs(prev.x - point.x) < 0.5;
+      const sameY = Math.abs(before.y - prev.y) < 0.5 && Math.abs(prev.y - point.y) < 0.5;
+      if (sameX || sameY) {
+        result[result.length - 1] = { x: point.x, y: point.y };
+        const earlier = result[result.length - 2];
+        if (earlier && Math.hypot(earlier.x - point.x, earlier.y - point.y) <= 0.5) result.pop();
+        continue;
+      }
+    }
+    result.push({ x: point.x, y: point.y });
+  }
+  return result;
+}
+
+function makeOrthogonal(points) {
+  if (!points.length) return [];
+  const out = [{ x: points[0].x, y: points[0].y }];
+  for (let index = 1; index < points.length; index += 1) {
+    const prev = out[out.length - 1];
+    const next = points[index];
+    if (Math.abs(prev.x - next.x) < 0.5 || Math.abs(prev.y - next.y) < 0.5) {
+      out.push({ x: next.x, y: next.y });
+      continue;
+    }
+    const before = out.length >= 2 ? out[out.length - 2] : null;
+    const goingHoriz = before
+      ? Math.abs(before.y - prev.y) <= Math.abs(before.x - prev.x)
+      : Math.abs(next.x - prev.x) >= Math.abs(next.y - prev.y);
+    if (goingHoriz) out.push({ x: next.x, y: prev.y });
+    else out.push({ x: prev.x, y: next.y });
+    out.push({ x: next.x, y: next.y });
+  }
+  return cleanupRoute(out);
+}
+
+function axisAligned(a, b) {
+  return Math.abs(a.x - b.x) <= 1.5 || Math.abs(a.y - b.y) <= 1.5;
+}
+
+function routeElbows(start, startVec, end, endVec, elbows) {
+  const [sdx, sdy] = startVec;
+  const [edx, edy] = endVec;
+  const stubStart = { x: start.x + sdx * STUB, y: start.y + sdy * STUB };
+  const stubEnd = { x: end.x + edx * STUB, y: end.y + edy * STUB };
+  const mids = elbows.map((point) => ({ x: point.x, y: point.y }));
+  const points = [{ x: start.x, y: start.y }];
+  if (!axisAligned(start, mids[0])) points.push(stubStart);
+  points.push(...mids);
+  if (!axisAligned(end, mids[mids.length - 1])) points.push(stubEnd);
+  points.push({ x: end.x, y: end.y });
+  return makeOrthogonal(points);
+}
+
 function connectorPoints(connector) {
   const from = getShape(connector.fromId);
   const to = getShape(connector.toId);
   if (!from || !to) return null;
+  const start = portPoint(from, connector.fromPort);
+  const startVec = portVectorOf(from, connector.fromPort);
+  const end = portPoint(to, connector.toPort);
+  const endVec = portVectorOf(to, connector.toPort);
+  const elbows = elbowsOf(connector);
+  if (elbows.length) return routeElbows(start, startVec, end, endVec, elbows);
   const bend = bendOf(connector);
   const route = bend ? routeBent : routePoints;
-  return route(
-    portPoint(from, connector.fromPort),
-    portVectorOf(from, connector.fromPort),
-    portPoint(to, connector.toPort),
-    portVectorOf(to, connector.toPort),
-    bend,
-  );
+  return cleanupRoute(route(start, startVec, end, endVec, bend));
 }
 
 function previewPoints(shape, port, cursor) {
@@ -937,6 +1027,26 @@ function shapePaint(shape) {
   };
 }
 
+function assignWeight(target, wanted) {
+  const weight = Number(wanted);
+  if (!Number.isFinite(weight) || Math.abs(weight - 1.5) < 0.05) {
+    if (!target.weight) return false;
+    delete target.weight;
+    return true;
+  }
+  const stored = Math.round(Math.min(8, Math.max(0.75, weight)) * 10) / 10;
+  if (target.weight === stored) return false;
+  target.weight = stored;
+  return true;
+}
+
+function copyWeight(target, raw) {
+  const weight = Number(raw && raw.weight);
+  if (Number.isFinite(weight) && weight >= 0.75 && weight <= 8 && Math.abs(weight - 1.5) > 0.2) {
+    target.weight = Math.round(weight * 10) / 10;
+  }
+}
+
 function shapeStroke(shape) {
   const weight = Number(shape && shape.weight);
   if (!Number.isFinite(weight)) return 1.5;
@@ -948,6 +1058,16 @@ function storedWeight(shape) {
   if (weight <= 1.2) return 1;
   if (weight >= 2.2) return 3;
   return 1.5;
+}
+
+function markStrokeButtons(weight, dashed, uniform) {
+  for (const step of document.querySelectorAll(".stroke-step")) {
+    const wanted = Number(step.dataset.weight);
+    step.setAttribute("aria-pressed", uniform && Math.abs(wanted - weight) < 0.05 ? "true" : "false");
+  }
+  for (const dashButton of document.querySelectorAll(".stroke-dash")) {
+    dashButton.setAttribute("aria-pressed", dashed ? "true" : "false");
+  }
 }
 
 function labelInk(shape) {
@@ -1186,20 +1306,26 @@ function paintSelectedShapeLine(value) {
 function paintSelectedShapeWeight(value) {
   const shapes = selectedColorShapes();
   if (!shapes.length) return false;
-  const wanted = Number(value);
   let changed = false;
-  for (const shape of shapes) {
-    if (Math.abs(wanted - 1.5) < 0.05) {
-      if (shape.weight) {
-        delete shape.weight;
-        changed = true;
-      }
-    } else if (shape.weight !== wanted) {
-      shape.weight = wanted;
-      changed = true;
-    }
-  }
+  for (const shape of shapes) changed = assignWeight(shape, value) || changed;
   return changed;
+}
+
+function paintSelectedLineWeight(value) {
+  if (selectedColorShapes().length) return paintSelectedShapeWeight(value);
+  const connector = selectedConnector();
+  if (!connector) return false;
+  return assignWeight(connector, value);
+}
+
+function toggleSelectedLineDash() {
+  const shapes = selectedColorShapes();
+  if (shapes.length) return toggleSelectedShapeDash();
+  const connector = selectedConnector();
+  if (!connector) return false;
+  const enable = !connector.dashed;
+  assignFlag(connector, "dashed", enable);
+  return enable;
 }
 
 function toggleSelectedShapeDash() {
@@ -1873,12 +1999,13 @@ function addArrowMarkers(defs) {
 function drawConnector(parent, connector, options = {}) {
   const points = connectorPoints(connector);
   if (!points) return;
-  const selected = state.selection && state.selection.kind === "connector" && state.selection.id === connector.id;
+  const selected = !plainDraw && state.selection && state.selection.kind === "connector" && state.selection.id === connector.id;
+  const weight = shapeStroke(connector);
   const path = el("path", {
     d: toPath(points),
     fill: "none",
     stroke: connectorStroke(connector, options.preview),
-    "stroke-width": selected ? 2.4 : 1.7,
+    "stroke-width": selected ? weight + 0.7 : weight,
     "stroke-linejoin": "round",
     "stroke-linecap": "round",
     "stroke-dasharray": options.preview || connector.dashed ? "5 4" : "0",
@@ -2052,35 +2179,32 @@ function drawDiagram(parent, interactive) {
   if (interactive) drawConnectorHandles(parent);
 }
 
-function bendGrip(points, bend) {
-  if (!points || points.length < 2) return null;
-  let best = null;
-  let bestLen = -1;
-  for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1];
-    const b = points[index];
-    const horizontal = Math.abs(a.y - b.y) <= Math.abs(a.x - b.x);
-    const axis = horizontal ? "h" : "v";
-    if (bend && axis !== bend.axis) continue;
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len > bestLen) {
-      bestLen = len;
-      best = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, axis };
-    }
+function bendGrips(points) {
+  const grips = [];
+  if (!points) return grips;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index];
+    const b = points[index + 1];
+    if (Math.hypot(b.x - a.x, b.y - a.y) < 16) continue;
+    grips.push({
+      kind: "bend",
+      segment: index,
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+      axis: segmentHorizontal(a, b) ? "h" : "v",
+    });
   }
-  return best;
+  return grips;
 }
 
 function connectorHandles(connector) {
   const points = connectorPoints(connector);
   if (!points || points.length < 2) return [];
-  const handles = [
+  return [
     { kind: "from", x: points[0].x, y: points[0].y },
     { kind: "to", x: points[points.length - 1].x, y: points[points.length - 1].y },
+    ...bendGrips(points),
   ];
-  const grip = bendGrip(points, bendOf(connector));
-  if (grip) handles.push({ kind: "bend", x: grip.x, y: grip.y, axis: grip.axis });
-  return handles;
 }
 
 function drawConnectorHandles(parent) {
@@ -2534,14 +2658,11 @@ function updateChrome() {
       const matched = colored.every((shape) => (laneHex(shape.ink) || "") === wanted);
       swatch.setAttribute("aria-pressed", matched ? "true" : "false");
     }
-    const weight = storedWeight(colored[colored.length - 1]);
-    const sameWeight = colored.every((shape) => storedWeight(shape) === weight);
-    for (const step of document.querySelectorAll(".stroke-step")) {
-      const wanted = Number(step.dataset.weight);
-      step.setAttribute("aria-pressed", sameWeight && Math.abs(wanted - weight) < 0.05 ? "true" : "false");
-    }
-    const dashButton = document.getElementById("shape-dash");
-    if (dashButton) dashButton.setAttribute("aria-pressed", colored.every((shape) => shape.dashed) ? "true" : "false");
+    markStrokeButtons(
+      storedWeight(colored[colored.length - 1]),
+      colored.every((shape) => shape.dashed),
+      colored.every((shape) => storedWeight(shape) === storedWeight(colored[colored.length - 1])),
+    );
   }
   const connector = selectedConnector();
   connectorColorWrap.hidden = !connector;
@@ -2560,6 +2681,9 @@ function updateChrome() {
       const wanted = laneHex(swatch.dataset.color) || CONNECTOR_INK;
       swatch.setAttribute("aria-pressed", ink === wanted ? "true" : "false");
     }
+  }
+  if (connector && !selectedColorShapes().length) {
+    markStrokeButtons(storedWeight(connector), Boolean(connector.dashed), true);
   }
   const painting = Boolean(state.format && state.format.armed && state.tool === "select");
   formatButton.setAttribute("aria-pressed", painting ? "true" : "false");
@@ -2733,42 +2857,107 @@ function hitConnectorHandle(point) {
   return null;
 }
 
-function segmentAxis(connector, point) {
-  const points = connectorPoints(connector);
-  if (!points) return "h";
-  let best = "h";
+function segmentHorizontal(a, b) {
+  return Math.abs(a.y - b.y) <= Math.abs(a.x - b.x);
+}
+
+function nearestSegmentIndex(points, point) {
+  let best = 0;
   let bestDistance = Infinity;
+  if (!points || points.length < 2) return 0;
   for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1];
-    const b = points[index];
-    const distance = distanceToSegment(point, a, b);
+    const distance = distanceToSegment(point, points[index - 1], points[index]);
     if (distance < bestDistance) {
       bestDistance = distance;
-      best = Math.abs(a.y - b.y) <= Math.abs(a.x - b.x) ? "h" : "v";
+      best = index - 1;
     }
   }
   return best;
 }
 
-function setBend(connector, axis, point) {
-  if (axis === "v") connector.bend = { axis: "v", x: maybeSnap(point.x) };
-  else connector.bend = { axis: "h", y: maybeSnap(point.y) };
+function slideRoute(basePoints, segmentIndex, point) {
+  const pts = cleanupRoute(basePoints || []);
+  if (pts.length < 2) return pts;
+  let index = segmentIndex;
+  if (!Number.isInteger(index) || index < 0 || index >= pts.length - 1) index = nearestSegmentIndex(pts, point);
+  const a = pts[index];
+  const b = pts[index + 1];
+  const horizontal = segmentHorizontal(a, b);
+  const atEnd = index === 0 || index === pts.length - 2;
+  if (atEnd) {
+    if (horizontal) {
+      const y = maybeSnap(point.y);
+      if (Math.abs(y - a.y) < 1) return cleanupRoute(pts);
+      return cleanupRoute([
+        ...pts.slice(0, index + 1),
+        { x: a.x, y },
+        { x: b.x, y },
+        ...pts.slice(index + 1),
+      ]);
+    }
+    const x = maybeSnap(point.x);
+    if (Math.abs(x - a.x) < 1) return cleanupRoute(pts);
+    return cleanupRoute([
+      ...pts.slice(0, index + 1),
+      { x, y: a.y },
+      { x, y: b.y },
+      ...pts.slice(index + 1),
+    ]);
+  }
+  if (horizontal) {
+    const y = maybeSnap(point.y);
+    pts[index] = { x: a.x, y };
+    pts[index + 1] = { x: b.x, y };
+  } else {
+    const x = maybeSnap(point.x);
+    pts[index] = { x, y: a.y };
+    pts[index + 1] = { x, y: b.y };
+  }
+  return cleanupRoute(pts);
 }
 
-function bendIsAutomatic(connector) {
-  const saved = bendOf(connector);
-  if (!saved) return true;
+function elbowsFromRoute(points) {
+  if (!points || points.length < 3) return [];
+  return sanitizeElbows(points.slice(1, -1));
+}
+
+function applySegmentDrag(connector, gesture, point) {
+  const next = slideRoute(gesture.basePoints, gesture.segment, point);
+  const elbows = elbowsFromRoute(next);
   delete connector.bend;
-  const points = connectorPoints(connector);
-  connector.bend = saved;
-  if (!points) return false;
-  for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1];
-    const b = points[index];
-    if (saved.axis === "h" && Math.abs(a.y - b.y) < 1 && Math.abs(a.y - saved.y) < 1) return true;
-    if (saved.axis === "v" && Math.abs(a.x - b.x) < 1 && Math.abs(a.x - saved.x) < 1) return true;
-  }
-  return false;
+  if (elbows.length) connector.elbows = elbows;
+  else delete connector.elbows;
+}
+
+function routeIsAutomatic(connector) {
+  const savedElbows = connector.elbows;
+  const savedBend = connector.bend;
+  delete connector.elbows;
+  delete connector.bend;
+  const auto = connectorPoints(connector);
+  if (savedElbows) connector.elbows = savedElbows;
+  else delete connector.elbows;
+  if (savedBend) connector.bend = savedBend;
+  else delete connector.bend;
+  const current = connectorPoints(connector);
+  if (!auto || !current || auto.length !== current.length) return false;
+  return auto.every((point, index) => Math.hypot(point.x - current[index].x, point.y - current[index].y) < 1.5);
+}
+
+function bendGesture(connector, world, event, segment) {
+  const points = (connectorPoints(connector) || []).map((item) => ({ x: item.x, y: item.y }));
+  let index = segment;
+  if (!Number.isInteger(index)) index = nearestSegmentIndex(points, world);
+  return {
+    type: "bend",
+    id: connector.id,
+    segment: index,
+    basePoints: points,
+    pointer: { x: event.clientX, y: event.clientY },
+    pointerId: event.pointerId,
+    before: serialize(),
+    armed: false,
+  };
 }
 
 function movingBendOrigins(ids) {
@@ -2776,9 +2965,13 @@ function movingBendOrigins(ids) {
   const origins = {};
   for (const connector of state.doc.connectors) {
     const bend = bendOf(connector);
-    if (!bend) continue;
+    const elbows = elbowsOf(connector);
+    if (!bend && !elbows.length) continue;
     if (!set.has(connector.fromId) || !set.has(connector.toId)) continue;
-    origins[connector.id] = bend;
+    origins[connector.id] = {
+      bend,
+      elbows: elbows.map((point) => ({ x: point.x, y: point.y })),
+    };
   }
   return origins;
 }
@@ -2790,8 +2983,15 @@ function applyBendShift(shapeOrigins, bendOrigins) {
     const from = getShape(connector.fromId);
     const fromOrigin = shapeOrigins[connector.fromId];
     if (!from || !fromOrigin) continue;
-    if (origin.axis === "h") connector.bend = { axis: "h", y: origin.y + (from.y - fromOrigin.y) };
-    else connector.bend = { axis: "v", x: origin.x + (from.x - fromOrigin.x) };
+    const dx = from.x - fromOrigin.x;
+    const dy = from.y - fromOrigin.y;
+    if (origin.bend) {
+      if (origin.bend.axis === "h") connector.bend = { axis: "h", y: origin.bend.y + dy };
+      else connector.bend = { axis: "v", x: origin.bend.x + dx };
+    }
+    if (origin.elbows && origin.elbows.length) {
+      connector.elbows = origin.elbows.map((point) => ({ x: point.x + dx, y: point.y + dy }));
+    }
   }
 }
 
@@ -3256,7 +3456,10 @@ function arrangeDiagram() {
     return;
   }
   const before = serialize();
-  for (const connector of state.doc.connectors) delete connector.bend;
+  for (const connector of state.doc.connectors) {
+    delete connector.bend;
+    delete connector.elbows;
+  }
   state.doc.shapes = body;
   layoutDiagram(state.doc);
   for (const lane of lanes) state.doc.shapes.unshift(lane);
@@ -3563,8 +3766,13 @@ function sanitizeConnector(raw, ids) {
   const ink = laneHex(raw.ink);
   if (ink && ink !== CONNECTOR_INK) connector.ink = ink;
   if (raw.dashed) connector.dashed = true;
-  const bend = sanitizeBend(raw.bend);
-  if (bend) connector.bend = bend;
+  copyWeight(connector, raw);
+  const elbows = sanitizeElbows(raw.elbows);
+  if (elbows.length) connector.elbows = elbows;
+  else {
+    const bend = sanitizeBend(raw.bend);
+    if (bend) connector.bend = bend;
+  }
   if (!ids.has(connector.fromId) || !ids.has(connector.toId)) return null;
   if (connector.fromId === connector.toId) return null;
   if (!knownPort(connector.fromPort) || !knownPort(connector.toPort)) return null;
@@ -3874,8 +4082,11 @@ function foreignPage(result) {
     const ink = laneHex(raw.ink);
     if (ink && ink !== CONNECTOR_INK) connector.ink = ink;
     if (raw.dashed) connector.dashed = true;
+  copyWeight(connector, raw);
     if (knownEnds(raw.ends)) connector.ends = raw.ends;
     else if (madeJoint) connector.ends = "none";
+    const elbows = sanitizeElbows(raw.points);
+    if (elbows.length >= 3) connector.elbows = elbows.slice(1, -1);
     connectors.push(connector);
   }
   return { shapes, connectors };
@@ -4020,6 +4231,7 @@ async function exportVisio(options) {
           color: connector.color || CONNECTOR_INK,
           ink: laneHex(connector.ink) || "",
           dashed: Boolean(connector.dashed),
+          weight: Number(connector.weight) > 0 ? Number(connector.weight) : 1.5,
           points: connectorPoints(connector) || [],
         })).filter((connector) => connector.points.length >= 2),
       });
@@ -4317,15 +4529,7 @@ function onPointerDown(event) {
   if (wireHandle && wireHandle.kind === "bend") {
     const connector = selectedConnector();
     state.selection = { kind: "connector", id: connector.id };
-    state.gesture = {
-      type: "bend",
-      id: connector.id,
-      axis: wireHandle.axis,
-      pointer: { x: event.clientX, y: event.clientY },
-      pointerId: event.pointerId,
-      before: serialize(),
-      armed: false,
-    };
+    state.gesture = bendGesture(connector, world, event, wireHandle.segment);
     render();
     return;
   }
@@ -4406,15 +4610,7 @@ function onPointerDown(event) {
     const connector = hitConnector(world);
     if (connector) {
       state.selection = { kind: "connector", id: connector.id };
-      state.gesture = {
-        type: "bend",
-        id: connector.id,
-        axis: wireHandle && wireHandle.kind === "bend" ? wireHandle.axis : segmentAxis(connector, world),
-        pointer: { x: event.clientX, y: event.clientY },
-        pointerId: event.pointerId,
-        before: serialize(),
-        armed: false,
-      };
+      state.gesture = bendGesture(connector, world, event);
       render();
       return;
     }
@@ -4528,7 +4724,7 @@ function onPointerMove(event) {
       wrap.setPointerCapture(gesture.pointerId);
     }
     const connector = getConnector(gesture.id);
-    if (connector) setBend(connector, gesture.axis, world);
+    if (connector) applySegmentDrag(connector, gesture, world);
     render();
     return;
   }
@@ -4713,7 +4909,10 @@ function finishGesture() {
   } else if (gesture.type === "bend") {
     if (gesture.armed) {
       const connector = getConnector(gesture.id);
-      if (connector && bendIsAutomatic(connector)) delete connector.bend;
+      if (connector && routeIsAutomatic(connector)) {
+        delete connector.elbows;
+        delete connector.bend;
+      }
       if (commitChange(gesture.before)) setStatus(ui("bend-set"));
     }
   } else if (gesture.type === "rewire") {
@@ -4950,11 +5149,17 @@ function stampCopies(records, dx, dy) {
     const ink = laneHex(raw.ink);
     if (ink && ink !== CONNECTOR_INK) connector.ink = ink;
     if (raw.dashed) connector.dashed = true;
-    const bend = sanitizeBend(raw.bend);
-    if (bend) {
-      connector.bend = bend.axis === "h"
-        ? { axis: "h", y: bend.y + dy }
-        : { axis: "v", x: bend.x + dx };
+  copyWeight(connector, raw);
+    const elbows = sanitizeElbows(raw.elbows);
+    if (elbows.length) {
+      connector.elbows = elbows.map((point) => ({ x: point.x + dx, y: point.y + dy }));
+    } else {
+      const bend = sanitizeBend(raw.bend);
+      if (bend) {
+        connector.bend = bend.axis === "h"
+          ? { axis: "h", y: bend.y + dy }
+          : { axis: "v", x: bend.x + dx };
+      }
     }
     state.doc.connectors.push(connector);
   }
@@ -4996,6 +5201,7 @@ function captureFormat() {
       color: laneHex(connector.color) || "",
       ink: laneHex(connector.ink) || "",
       dashed: Boolean(connector.dashed),
+      weight: connector.weight === 1 || connector.weight === 3 ? connector.weight : 0,
       ends: knownEnds(connector.ends) ? connector.ends : "",
     };
   }
@@ -5036,6 +5242,7 @@ function applyFormatToConnector(connector, format) {
     changed = assignColor(connector, "color", format.color) || changed;
     changed = assignColor(connector, "ink", format.ink && format.ink !== CONNECTOR_INK ? format.ink : "") || changed;
     changed = assignFlag(connector, "dashed", format.dashed) || changed;
+    changed = assignWeight(connector, format.weight === 1 || format.weight === 3 ? format.weight : 1.5) || changed;
     if (format.ends) {
       if (connector.ends !== format.ends) {
         connector.ends = format.ends;
@@ -5093,7 +5300,10 @@ function applyFormatToShape(shape, format) {
         changed = true;
       }
     }
-    if (format.kind === "connector") changed = assignFlag(shape, "dashed", Boolean(format.dashed)) || changed;
+    if (format.kind === "connector") {
+      changed = assignFlag(shape, "dashed", Boolean(format.dashed)) || changed;
+      changed = assignWeight(shape, format.weight === 1 || format.weight === 3 ? format.weight : 1.5) || changed;
+    }
     return changed;
   }
   let changed = assignColor(shape, "fill", format.fill);
@@ -6019,21 +6229,22 @@ shapeLineInput.addEventListener("blur", finishShapeLine);
 for (const step of document.querySelectorAll(".stroke-step")) {
   step.addEventListener("click", () => {
     const before = serialize();
-    if (!paintSelectedShapeWeight(step.dataset.weight)) return;
+    if (!paintSelectedLineWeight(step.dataset.weight)) return;
     commitChange(before);
     render();
     setStatus(ui("stroke-set"));
   });
 }
-document.getElementById("shape-dash").addEventListener("click", () => {
-  const shapes = selectedColorShapes();
-  if (!shapes.length) return;
-  const before = serialize();
-  const enable = toggleSelectedShapeDash();
-  if (!commitChange(before)) return;
-  render();
-  setStatus(ui(enable ? "dash-on" : "dash-off"));
-});
+for (const dashButton of document.querySelectorAll(".stroke-dash")) {
+  dashButton.addEventListener("click", () => {
+    if (!selectedColorShapes().length && !selectedConnector()) return;
+    const before = serialize();
+    const enable = toggleSelectedLineDash();
+    if (!commitChange(before)) return;
+    render();
+    setStatus(ui(enable ? "dash-on" : "dash-off"));
+  });
+}
 const findInput = document.getElementById("find-text");
 findInput.addEventListener("input", () => {
   findCursor = -1;
@@ -6290,6 +6501,9 @@ wrap.addEventListener("pointercancel", (event) => {
       connector.fromPort = original.fromPort;
       connector.toId = String(original.toId);
       connector.toPort = original.toPort;
+      const elbows = sanitizeElbows(original.elbows);
+      if (elbows.length) connector.elbows = elbows;
+      else delete connector.elbows;
       const bend = sanitizeBend(original.bend);
       if (bend) connector.bend = bend;
       else delete connector.bend;

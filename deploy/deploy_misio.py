@@ -13,7 +13,7 @@ This script does not edit nginx or cloudflared, and it does not
 restart regenboog or trackwise.
 
 Usage:
-  deploy/.venv/Scripts/python deploy/deploy_misio.py
+  .venv/Scripts/python deploy/deploy_misio.py
 """
 
 from __future__ import annotations
@@ -46,7 +46,6 @@ SITE_FILES = (
     "visio.js",
     "favicon.svg",
     "favicon.ico",
-    "eendraadschema.json",
     "serve.py",
 )
 
@@ -82,9 +81,9 @@ try:
 except ImportError:
     print("paramiko is not installed.")
     print("From the Misio folder:")
-    print("  py -3 -m venv deploy/.venv")
-    print("  deploy/.venv/Scripts/python -m pip install -r deploy/requirements.txt")
-    print("  deploy/.venv/Scripts/python deploy/deploy_misio.py")
+    print("  py -3 -m venv .venv")
+    print("  .venv/Scripts/python -m pip install -r deploy/requirements.txt")
+    print("  .venv/Scripts/python deploy/deploy_misio.py")
     sys.exit(1)
 
 
@@ -289,7 +288,8 @@ def upload_site(ssh, remote_dir, log):
         _mkdirs(sftp, remote_dir)
         for name in SITE_FILES:
             local = PROJECT_ROOT / name
-            remote = f"{remote_dir}/{name}"
+            remote = f"{remote_dir}/{name.replace(chr(92), '/')}"
+            _mkdirs(sftp, remote.rsplit("/", 1)[0])
             log(f"  upload {name}")
             if name in HTML_FILES:
                 text = versioned_html(local.read_text(encoding="utf-8"), stamp)

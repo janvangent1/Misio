@@ -13,4 +13,4 @@ custom symbols/
 .DS_Store
 Thumbs.db
 deploy/deploy_config.json
-deploy/.venv/
+.venv/

@@ -99,7 +99,11 @@ Drag a shape from the list onto the page. Positions snap to a 20-pixel grid.
                         flowchart and none on an AREI wire. With a
                         connector selected, the menu changes that connector.
                         Color changes that line. With no color chosen,
-                        the line stays black.
+                        the line stays black. The line can be thin,
+                        normal, or thick, and it can be dashed. Drag a
+                        segment to move that part of the route. Drag the
+                        segment that leaves or enters a shape to add
+                        another elbow.
     Bus (B)             drag a horizontal bar. Drop a symbol on the bar
                         to add a tap and a wire.
     Ctrl or Shift-click add or remove a shape. Hold Ctrl and drag a
@@ -201,7 +205,7 @@ Double-click the shape to add a caption under the symbol.
 Example
 -------
 
-eendraadschema.json is a Belgian single-line diagram. Use Open, then Fit.
+test visio/eendraadschema.json is a Belgian single-line diagram. Use Open, then Fit.
 Leave Arrange alone on that file: Arrange lays a page out as a flowchart.
 
 
@@ -223,7 +227,7 @@ Files
     deploy/SETUP.md     how to run it on the Raspberry Pi
     favicon.svg         the browser icon
     favicon.ico         the same icon for older browsers
-    eendraadschema.json the example single-line diagram
+    test visio/eendraadschema.json the example single-line diagram
     screenshot.png      the picture in README.md
     README.md           the guide GitHub shows
     readme.txt          this file
@@ -240,7 +244,10 @@ A saved diagram is JSON:
             extent, strokes (line, rectangle, ellipse, polyline,
             or text), an optional picture, and connection points.
     connectors: id, fromId, fromPort, toId, toPort, text, ends.
-                A connector may also set color to "#rrggbb".
+                A connector may also set color to "#rrggbb", dashed,
+                weight (1 thin or 3 thick), and elbows
+                to the page points the route passes through. An older
+                file may set bend to { axis: "h", y } or { axis: "v", x }.
     background: an optional picture behind the page, with
                 x, y, w, h, and optionally rotation 90, 180,
                 or 270.
