@@ -74,4 +74,4 @@ curl -I http://127.0.0.1:8765/
 systemctl status cloudflared
 ```
 
-Drawings still download as JSON in the browser. Reports sent from the editor are stored by `serve.py` on the Pi.
+The editor asks where to save the drawing on this computer. Reports sent from the editor are stored by `serve.py` on the Pi.

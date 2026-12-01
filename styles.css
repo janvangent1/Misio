@@ -198,6 +198,16 @@ button[aria-pressed="true"] {
   display: none;
 }
 
+#decision-side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#decision-side[hidden] {
+  display: none;
+}
+
 .lane-color > span {
   color: var(--muted);
   font-size: 12px;

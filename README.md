@@ -81,7 +81,7 @@ it, so symbols already on the Pi stay there.
 `python3 -m http.server` only hands out the page. It does not store reports
 or custom symbols.
 
-Drawings still download as JSON in the browser that made them.
+Save, and the SVG and Visio exports, ask for a file name and a folder in the usual save window. The drawing stays on this computer.
 
 ## Draw
 
@@ -117,17 +117,18 @@ Drag a shape from the list onto the page. Positions snap to a 20-pixel grid.
 | Background | place a picture behind the whole diagram. Drag it to move it, drag a corner to stretch it, and Rotate turns it. Arrow keys nudge it, and Delete removes it. Choosing another picture keeps the size and place already set. |
 | Language | English, Nederlands, or Français. Buttons, messages, shape names, and the legend follow the choice. Text you type on a shape stays as you wrote it. English is the default. |
 | Undo / Redo | Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z |
-| New / Open / Save | a Misio JSON file. Save is also Ctrl+S. Every page is in the file. |
+| New / Open / Save | a Misio JSON file. Save is also Ctrl+S. The save window asks for the name and the folder. Every page is in the file. |
 | Import Visio | open a `.vsdx` file. Each Visio page becomes its own tab. A drawing exported here comes back intact. The elbows of a connector come in with it. |
-| Export Visio | download a `.vsdx` file Visio can open, one page per tab. Flowchart shapes stay shapes. Other symbols are drawn as pictures, and the Misio drawing is kept inside the file. |
-| Export SVG | download every page as misio.svg. One page is a single drawing. Several pages are stacked, with the tab name above each one. |
-| Export PDF | open one print sheet per page, with the tab name as the title, and print it. Choose Save as PDF. |
+| Export Visio | save a `.vsdx` file Visio can open, one page per tab. The save window asks for the name and the folder. Flowchart shapes stay shapes. Other symbols are drawn as pictures, and the Misio drawing is kept inside the file. |
+| Export SVG | save every page as an SVG file. The save window asks for the name and the folder. One page is a single drawing. Several pages are stacked, with the tab name above each one. |
+| Export PDF | open one print sheet per page, with the tab name as the title, and print it. Choose Save as PDF. The suggested name follows the drawing. |
 | Report | send a bug or a request. It is stored by `serve.py`. |
 
 Connectors stay orthogonal and stay glued to their ports when a shape moves.
-On a decision, Yes leaves the bottom and No leaves the right. Arrange keeps
-those two exits, and points the other connectors at the side that faces the
-next shape. Shapes that are not connected are packed in a row under the flow.
+On a decision, Yes leaves the bottom and No leaves the right. Drag the word
+No to the other side, or select the decision and choose No on the left.
+Arrange keeps Yes and the chosen No exit, and points the other
+connectors at the side that faces the next shape. Shapes that are not connected are packed in a row under the flow.
 
 Shapes: Start / end, Process, Decision, Subprocess, Document, Data, Database,
 Preparation, Manual input, Delay, Off-page, On-page, and Text. These stay

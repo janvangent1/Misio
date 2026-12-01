@@ -82,6 +82,8 @@ const shapeInkInput = document.getElementById("shape-ink");
 const shapeSwatches = [...document.querySelectorAll(".shape-swatch")];
 const lineSwatches = [...document.querySelectorAll(".line-swatch")];
 const textSwatches = [...document.querySelectorAll(".text-swatch")];
+const decisionSide = document.getElementById("decision-side");
+const decisionSideButtons = [...document.querySelectorAll("#decision-side button")];
 let colorBefore = null;
 
 const measureCtx = document.createElement("canvas").getContext("2d");
@@ -107,6 +109,7 @@ const state = {
   connectorEnds: "auto",
   clipboard: null,
   format: null,
+  fileName: "",
 };
 state.doc.name = ui("page-name", { n: 1 });
 state.pages = [state.doc];
@@ -235,6 +238,7 @@ function shapeRecord(shape) {
     if (Number(shape.radius) > 0) record.radius = Math.round(Number(shape.radius));
     if (shape.flipX) record.flipX = true;
     if (shape.flipY) record.flipY = true;
+    if (shape.type === "decision" && shape.noSide === "left") record.noSide = "left";
     const image = shapeImage(shape.image);
     if (image) record.image = image;
   }
@@ -1200,6 +1204,68 @@ function copyTextLayout(shape, raw) {
   if (Number.isFinite(size) && size >= 8 && size <= 96) shape.fontSize = Math.round(size);
   const radius = Number(raw.radius);
   if (Number.isFinite(radius) && radius > 0 && radius <= 240) shape.radius = Math.round(radius);
+  if (raw.noSide === "left") shape.noSide = "left";
+}
+
+function noSideOf(shape) {
+  return shape && shape.noSide === "left" ? "left" : "right";
+}
+
+function noCaptionPoint(shape, side) {
+  const local = contentShape(shape);
+  const point = {
+    x: side === "left" ? local.x - 8 : local.x + local.w + 8,
+    y: local.y + local.h / 2 - 8,
+  };
+  return turnPoint(point, shapeCenter(shape), local.turn);
+}
+
+function noSideAt(shape, point) {
+  const center = shapeCenter(shape);
+  const local = turnPoint(point, center, -shapeAngle(shape));
+  return local.x < center.x ? "left" : "right";
+}
+
+function hitNoCaption(point) {
+  if (!point) return null;
+  let best = null;
+  let bestDistance = Infinity;
+  for (let index = state.doc.shapes.length - 1; index >= 0; index -= 1) {
+    const shape = state.doc.shapes[index];
+    if (shape.type !== "decision") continue;
+    const side = noSideOf(shape);
+    const anchor = noCaptionPoint(shape, side);
+    const left = side === "left" ? anchor.x - 44 : anchor.x - 6;
+    const right = side === "left" ? anchor.x + 6 : anchor.x + 44;
+    const top = anchor.y - 18;
+    const bottom = anchor.y + 10;
+    if (point.x < left || point.x > right || point.y < top || point.y > bottom) continue;
+    const distance = Math.hypot(point.x - anchor.x, point.y - anchor.y);
+    if (distance < bestDistance) {
+      best = shape;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function setDecisionNoSide(shape, side) {
+  if (!shape || shape.type !== "decision") return false;
+  const next = side === "left" ? "left" : "right";
+  const previous = noSideOf(shape);
+  if (previous === next) return false;
+  if (next === "left") shape.noSide = "left";
+  else delete shape.noSide;
+  const leaving = state.doc.connectors.filter((connector) => connector.fromId === shape.id);
+  const onPrevious = leaving.filter((connector) => connector.fromPort === previous);
+  const onNext = leaving.filter((connector) => connector.fromPort === next);
+  const moving = onPrevious.length && onNext.length ? leaving.filter((connector) => connector.fromPort === previous || connector.fromPort === next) : onPrevious;
+  for (const connector of moving) {
+    connector.fromPort = connector.fromPort === previous ? next : previous;
+    delete connector.elbows;
+    delete connector.bend;
+  }
+  return true;
 }
 
 function laneHex(value) {
@@ -1862,15 +1928,20 @@ function drawDecisionSides(parent, shape) {
     ...caption,
   }, parent);
   yes.textContent = ui("yes");
+  keepTextUpright(yes, shape.x + shape.w / 2 + 8, shape.y + shape.h + 16, shape.turn);
+  const dragging = state.gesture && state.gesture.type === "no-side" && state.gesture.armed && state.gesture.id === shape.id;
+  if (dragging) return;
+  const side = noSideOf(shape);
+  const noX = side === "left" ? shape.x - 8 : shape.x + shape.w + 8;
+  const noY = shape.y + shape.h / 2 - 8;
   const no = el("text", {
-    x: shape.x + shape.w + 8,
-    y: shape.y + shape.h / 2 - 8,
-    "text-anchor": "start",
+    x: noX,
+    y: noY,
+    "text-anchor": side === "left" ? "end" : "start",
     ...caption,
   }, parent);
   no.textContent = ui("no");
-  keepTextUpright(yes, shape.x + shape.w / 2 + 8, shape.y + shape.h + 16, shape.turn);
-  keepTextUpright(no, shape.x + shape.w + 8, shape.y + shape.h / 2 - 8, shape.turn);
+  keepTextUpright(no, noX, noY, shape.turn);
 }
 
 function keepTextUpright(node, x, y, angle) {
@@ -1894,7 +1965,7 @@ function drawShapeBody(parent, shape) {
   const label = shape.type === "legend"
     ? ui("legend")
     : shape.type === "decision"
-      ? `${shape.text || labelFor("decision")}. ${ui("decision-exits")}`
+      ? `${shape.text || labelFor("decision")}. ${ui(noSideOf(shape) === "left" ? "decision-exits-left" : "decision-exits")}`
       : (shape.text || labelFor(shape.type));
   el("rect", {
     x: shape.x,
@@ -2140,7 +2211,8 @@ function contentBounds() {
     include(shape.x, shape.y);
     include(shape.x + shape.w, shape.y + shape.h);
     if (shape.type === "decision") {
-      include(shape.x + shape.w + 40, shape.y + shape.h / 2 - 8);
+      const outward = noSideOf(shape) === "left" ? shape.x - 40 : shape.x + shape.w + 40;
+      include(outward, shape.y + shape.h / 2 - 8);
       include(shape.x + shape.w / 2, shape.y + shape.h + 20);
     }
   }
@@ -2236,9 +2308,42 @@ function drawConnectorHandles(parent) {
   }
 }
 
+function drawNoDrag(parent, gesture) {
+  const shape = getShape(gesture.id);
+  if (!shape) return;
+  const side = noSideAt(shape, gesture.pointer);
+  const slot = noCaptionPoint(shape, side);
+  const slotText = el("text", {
+    x: slot.x,
+    y: slot.y,
+    "text-anchor": side === "left" ? "end" : "start",
+    fill: "#184e86",
+    opacity: 0.35,
+    "font-family": "Segoe UI, Helvetica Neue, sans-serif",
+    "font-size": 12,
+    "font-weight": 600,
+  }, parent);
+  slotText.textContent = ui("no");
+  const ghost = el("text", {
+    x: gesture.pointer.x,
+    y: gesture.pointer.y,
+    "text-anchor": "middle",
+    "dominant-baseline": "middle",
+    fill: "#184e86",
+    "font-family": "Segoe UI, Helvetica Neue, sans-serif",
+    "font-size": 12,
+    "font-weight": 700,
+  }, parent);
+  ghost.textContent = ui("no");
+}
+
 function drawPreview(parent) {
   const gesture = state.gesture;
   if (!gesture) return;
+  if (gesture.type === "no-side" && gesture.armed) {
+    drawNoDrag(parent, gesture);
+    return;
+  }
   if (gesture.type === "marquee" && gesture.armed) {
     const x = Math.min(gesture.start.x, gesture.pointer.x);
     const y = Math.min(gesture.start.y, gesture.pointer.y);
@@ -2633,6 +2738,17 @@ function updateChrome() {
   }
   const colored = selectedColorShapes();
   shapeColorWrap.hidden = colored.length === 0;
+  const decisions = colored.filter((shape) => shape.type === "decision");
+  if (decisionSide) {
+    decisionSide.hidden = decisions.length === 0;
+    if (decisions.length) {
+      const sides = new Set(decisions.map(noSideOf));
+      const side = sides.size === 1 ? [...sides][0] : "";
+      for (const button of decisionSideButtons) {
+        button.setAttribute("aria-pressed", button.dataset.side === side ? "true" : "false");
+      }
+    }
+  }
   const editingShapeColor = document.activeElement === shapeFillInput
     || document.activeElement === shapeLineInput
     || document.activeElement === shapeInkInput;
@@ -2998,6 +3114,7 @@ function applyBendShift(shapeOrigins, bendOrigins) {
 function cursorFor(point) {
   if (state.spaceDown) return "grab";
   if (state.format && state.format.armed && state.tool === "select") return "copy";
+  if (state.gesture && state.gesture.type === "no-side") return "grabbing";
   if (state.tool === "connect" || (state.gesture && state.gesture.type === "connect")) return "crosshair";
   if (state.gesture && state.gesture.type === "rewire") return "crosshair";
   const wireHandle = hitConnectorHandle(point);
@@ -3005,6 +3122,7 @@ function cursorFor(point) {
   const handle = hitHandle(point);
   if (handle === "nw" || handle === "se") return "nwse-resize";
   if (handle === "ne" || handle === "sw") return "nesw-resize";
+  if (state.tool === "select" && hitNoCaption(point)) return "grab";
   if (hitPort(point)) return "crosshair";
   if (state.tool === "select" && (hitShape(point) || hitBackground(point))) return "move";
   if (state.tool === "connect" || state.tool === "bus") return "crosshair";
@@ -3114,9 +3232,11 @@ function shapeCenter(shape) {
 function portBias(connector, byId) {
   const source = byId.get(connector.fromId);
   if (!source || source.type !== "decision") return 0;
+  const side = noSideOf(source);
   if (connector.fromPort === "bottom") return -0.45;
-  if (connector.fromPort === "right") return 0.45;
+  if (connector.fromPort === side) return side === "left" ? -0.45 : 0.45;
   if (connector.fromPort === "left") return -0.25;
+  if (connector.fromPort === "right") return 0.25;
   return 0;
 }
 
@@ -3254,6 +3374,11 @@ function layoutComponent(group, connectors, originX, originY) {
       if (byId.get(left.fromId)?.type !== "decision") continue;
       for (const right of forwardIn.get(b.id)) {
         if (left.fromId !== right.fromId) continue;
+        const source = byId.get(left.fromId);
+        if (noSideOf(source) === "left") {
+          const order = (port) => (port === "left" ? 0 : port === "bottom" ? 1 : port === "top" ? 2 : port === "right" ? 3 : 4);
+          return order(left.fromPort) - order(right.fromPort);
+        }
         return portSort(left.fromPort) - portSort(right.fromPort);
       }
     }
@@ -3375,7 +3500,7 @@ function retargetConnector(connector, byId) {
   const to = shapeCenter(target);
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  const keepExit = source.type === "decision" && (connector.fromPort === "bottom" || connector.fromPort === "right");
+  const keepExit = source.type === "decision" && (connector.fromPort === "bottom" || connector.fromPort === noSideOf(source));
   let fromPort = connector.fromPort;
   if (!keepExit) {
     if (Math.abs(dy) >= Math.abs(dx)) fromPort = dy >= 0 ? "bottom" : "top";
@@ -3687,6 +3812,7 @@ function hideConfirm() {
 function clearDoc() {
   const before = serialize();
   installPages([blankPage(1)], 0);
+  state.fileName = "";
   closeEditor(false);
   commitChange(before);
   hideConfirm();
@@ -3840,9 +3966,44 @@ function openText(text) {
   return true;
 }
 
-function download(name, body, type) {
+function rememberFileName(name) {
+  const cleaned = String(name || "").replace(/^.*[\\/]/, "").trim();
+  if (cleaned) state.fileName = cleaned;
+}
+
+function cleanFileStem(value) {
+  return String(value || "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+function fileStem() {
+  const named = String(state.fileName || "").replace(/^.*[\\/]/, "").trim();
+  if (named) {
+    const stem = cleanFileStem(named.replace(/\.[^.]+$/, ""));
+    if (stem) return stem;
+  }
+  const page = String((state.doc && state.doc.name) || "").trim();
+  const fallback = ui("page-name", { n: (state.page || 0) + 1 });
+  if (page && page !== fallback) {
+    const stem = cleanFileStem(page);
+    if (stem) return stem;
+  }
+  const title = cleanFileStem(diagramTitle());
+  if (title && title.toLowerCase() !== "misio") return title;
+  return "misio";
+}
+
+function suggestedFileName(extension) {
+  return `${fileStem()}.${extension}`;
+}
+
+function noteDownload(name, body, type) {
   const bytes = body instanceof Uint8Array ? body : null;
   lastDownload = { name, text: bytes ? "" : String(body), type, bytes };
+}
+
+function download(name, body, type) {
+  noteDownload(name, body, type);
+  const bytes = body instanceof Uint8Array ? body : null;
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([bytes || body], { type }));
   link.download = name;
@@ -3850,6 +4011,40 @@ function download(name, body, type) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+async function pickSaveFile(name, type, description, extensions) {
+  if (typeof window.showSaveFilePicker !== "function") return null;
+  try {
+    return await window.showSaveFilePicker({
+      id: "misio-save",
+      suggestedName: name,
+      types: [{ description, accept: { [type]: extensions } }],
+    });
+  } catch (error) {
+    if (error && error.name === "AbortError") return false;
+    return null;
+  }
+}
+
+async function writePickedFile(handle, body, type) {
+  const bytes = body instanceof Uint8Array ? body : null;
+  const writable = await handle.createWritable();
+  await writable.write(new Blob([bytes || body], { type }));
+  await writable.close();
+  return handle.name || "";
+}
+
+async function saveToDisk(name, body, type, description, extensions) {
+  const handle = await pickSaveFile(name, type, description, extensions);
+  if (handle === false) return "";
+  if (!handle) {
+    download(name, body, type);
+    return name;
+  }
+  const saved = await writePickedFile(handle, body, type);
+  noteDownload(saved || name, body, type);
+  return saved || name;
 }
 
 function nearestPortName(shape, x, y, toward) {
@@ -4186,6 +4381,7 @@ async function importVisio(buffer) {
   }
   setStatus(ui(result.pages > 1 ? "opened-visio-page" : "opened-visio", { n: result.pages }));
   noteUse("import-visio");
+  return true;
 }
 
 async function exportVisio(options) {
@@ -4196,6 +4392,12 @@ async function exportVisio(options) {
   if (!drawn) {
     setStatus(ui("visio-empty"));
     return null;
+  }
+  const suggested = suggestedFileName("vsdx");
+  let handle = null;
+  if (saveFile) {
+    handle = await pickSaveFile(suggested, "application/vnd.ms-visio.drawing", ui("file-kind-visio"), [".vsdx"]);
+    if (handle === false) return null;
   }
   const savedDoc = state.doc;
   const savedPage = state.page;
@@ -4253,23 +4455,45 @@ async function exportVisio(options) {
     return null;
   }
   if (!saveFile) return bytes;
-  download("misio.vsdx", bytes, "application/vnd.ms-visio.drawing");
+  let name = suggested;
+  try {
+    if (handle) {
+      name = await writePickedFile(handle, bytes, "application/vnd.ms-visio.drawing") || suggested;
+      noteDownload(name, bytes, "application/vnd.ms-visio.drawing");
+    } else {
+      download(suggested, bytes, "application/vnd.ms-visio.drawing");
+    }
+  } catch (error) {
+    setStatus(ui("save-failed"));
+    reportClientError(error && error.message, "export-visio");
+    return null;
+  }
   state.savedSnapshot = serialize();
   persistDraft();
   updateChrome();
-  setStatus(ui(sheets.length > 1 ? "saved-visio-pages" : "saved-visio", { n: sheets.length }));
+  setStatus(ui(sheets.length > 1 ? "saved-visio-pages" : "saved-visio", { n: sheets.length, name }));
   noteUse("export-visio");
   return bytes;
 }
 
-function saveDoc() {
+async function saveDoc() {
   if (state.editor) closeEditor(true);
   const text = serialize();
-  download("misio.json", text, "application/json");
+  const suggested = suggestedFileName("json");
+  let name = "";
+  try {
+    name = await saveToDisk(suggested, text, "application/json", ui("file-kind-misio"), [".json"]);
+  } catch (error) {
+    setStatus(ui("save-failed"));
+    reportClientError(error && error.message, "save");
+    return;
+  }
+  if (!name) return;
+  rememberFileName(name);
   state.savedSnapshot = text;
   persistDraft();
   updateChrome();
-  setStatus(ui("saved"));
+  setStatus(ui("saved", { name }));
   noteUse("save");
 }
 
@@ -4373,13 +4597,16 @@ function exportSvgDocument(pages) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(out)}`;
 }
 
-function exportSvg() {
+async function exportSvg() {
   if (state.editor) closeEditor(true);
   const pages = pagesToExport();
   if (!pages.length) {
     setStatus(ui("export-none"));
     return;
   }
+  const suggested = suggestedFileName("svg");
+  const handle = await pickSaveFile(suggested, "image/svg+xml", ui("file-kind-svg"), [".svg"]);
+  if (handle === false) return;
   let body;
   try {
     body = pages.length > 1 ? exportSvgDocument(pages) : exportSvgString(pages[0]);
@@ -4388,8 +4615,20 @@ function exportSvg() {
     reportClientError(error && error.message, "export-svg");
     return;
   }
-  download("misio.svg", body, "image/svg+xml");
-  setStatus(ui(pages.length > 1 ? "exported-svg-pages" : "exported-svg", { n: pages.length }));
+  let name = suggested;
+  try {
+    if (handle) {
+      name = await writePickedFile(handle, body, "image/svg+xml") || suggested;
+      noteDownload(name, body, "image/svg+xml");
+    } else {
+      download(suggested, body, "image/svg+xml");
+    }
+  } catch (error) {
+    setStatus(ui("save-failed"));
+    reportClientError(error && error.message, "export-svg");
+    return;
+  }
+  setStatus(ui(pages.length > 1 ? "exported-svg-pages" : "exported-svg", { n: pages.length, name }));
   noteUse("export-svg");
 }
 
@@ -4495,6 +4734,24 @@ function onPointerDown(event) {
       render();
     }
     return;
+  }
+  if (state.tool === "select" && !modifierHeld(event)) {
+    const decision = hitNoCaption(world);
+    if (decision) {
+      selectShapes([decision.id]);
+      state.gesture = {
+        type: "no-side",
+        id: decision.id,
+        pointer: world,
+        client: { x: event.clientX, y: event.clientY },
+        before: serialize(),
+        armed: false,
+      };
+      wrap.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      render();
+      return;
+    }
   }
   const handle = hitHandle(world);
   if (handle) {
@@ -4660,6 +4917,16 @@ function onPointerMove(event) {
     const cursor = cursorFor(world);
     if (wrap.style.cursor !== cursor) wrap.style.cursor = cursor;
     if (!sameHover) render();
+    return;
+  }
+  if (gesture.type === "no-side") {
+    const dx = event.clientX - gesture.client.x;
+    const dy = event.clientY - gesture.client.y;
+    if (!gesture.armed && dx * dx + dy * dy < 16) return;
+    gesture.armed = true;
+    gesture.pointer = world;
+    wrap.style.cursor = "grabbing";
+    render();
     return;
   }
   if (gesture.type === "pan") {
@@ -4930,6 +5197,14 @@ function finishGesture() {
         }
         if (commitChange(gesture.before)) setStatus(ui("rewired"));
       } else setStatus(ui("rewire-none"));
+    }
+  } else if (gesture.type === "no-side") {
+    const shape = getShape(gesture.id);
+    if (shape) {
+      const next = gesture.armed ? noSideAt(shape, gesture.pointer) : (noSideOf(shape) === "left" ? "right" : "left");
+      if (setDecisionNoSide(shape, next) && commitChange(gesture.before)) {
+        setStatus(ui(next === "left" ? "no-side-left-set" : "no-side-right-set"));
+      }
     }
   } else if (gesture.type === "connect" && !nativePortDrag) {
     const target = resolveTarget(gesture.fromId, gesture.pointer);
@@ -5224,6 +5499,7 @@ function captureFormat() {
     fontSize: Number(shape.fontSize) >= 8 ? Math.round(Number(shape.fontSize)) : 0,
     valign: shape.valign === "top" || shape.valign === "bottom" ? shape.valign : "",
     halign: shape.halign === "left" || shape.halign === "right" ? shape.halign : "",
+    ...(shape.type === "decision" ? { noSide: noSideOf(shape) } : {}),
   };
 }
 
@@ -5313,6 +5589,9 @@ function applyFormatToShape(shape, format) {
   changed = assignFlag(shape, "noLine", format.noLine) || changed;
   changed = applyStrokeStyle(shape, format) || changed;
   changed = applyTextLayout(shape, format) || changed;
+  if (shape.type === "decision" && (format.noSide === "left" || format.noSide === "right")) {
+    changed = setDecisionNoSide(shape, format.noSide) || changed;
+  }
   if (shape.type === "text" && Boolean(shape.bare) !== Boolean(format.noFill)) {
     shape.bare = Boolean(format.noFill);
     changed = true;
@@ -5776,7 +6055,8 @@ function exportPdf() {
     return `<section class="sheet${last}"><h1>${title}</h1>${svg}</section>`;
   }).join("");
   doc.open();
-  doc.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Misio</title><style>
+  const pdfTitle = escapeHtml(fileStem());
+  doc.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${pdfTitle}</title><style>
     @page { size: A3 landscape; margin: 12mm; }
     html, body { margin: 0; background: #fff; color: #1c1915; font-family: "Segoe UI", "Helvetica Neue", sans-serif; }
     .sheet { break-after: page; }
@@ -6235,6 +6515,18 @@ for (const step of document.querySelectorAll(".stroke-step")) {
     setStatus(ui("stroke-set"));
   });
 }
+for (const button of decisionSideButtons) {
+  button.addEventListener("click", () => {
+    const shapes = selectedColorShapes().filter((shape) => shape.type === "decision");
+    if (!shapes.length) return;
+    const before = serialize();
+    let changed = false;
+    for (const shape of shapes) changed = setDecisionNoSide(shape, button.dataset.side) || changed;
+    if (!changed || !commitChange(before)) return;
+    render();
+    setStatus(ui(button.dataset.side === "left" ? "no-side-left-set" : "no-side-right-set"));
+  });
+}
 for (const dashButton of document.querySelectorAll(".stroke-dash")) {
   dashButton.addEventListener("click", () => {
     if (!selectedColorShapes().length && !selectedConnector()) return;
@@ -6407,7 +6699,9 @@ visioInput.addEventListener("change", () => {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    importVisio(reader.result).catch(() => setStatus(ui("bad-visio")));
+    importVisio(reader.result).then((ok) => {
+      if (ok) rememberFileName(file.name);
+    }).catch(() => setStatus(ui("bad-visio")));
   };
   reader.onerror = () => setStatus(ui("file-unreadable"));
   reader.readAsArrayBuffer(file);
@@ -6421,12 +6715,16 @@ fileInput.addEventListener("change", () => {
   reader.onerror = () => setStatus(ui("file-unreadable"));
   if (/\.vsdx$/i.test(file.name)) {
     reader.onload = () => {
-      importVisio(reader.result).catch(() => setStatus(ui("bad-visio")));
+      importVisio(reader.result).then((ok) => {
+        if (ok) rememberFileName(file.name);
+      }).catch(() => setStatus(ui("bad-visio")));
     };
     reader.readAsArrayBuffer(file);
     return;
   }
-  reader.onload = () => openText(String(reader.result || ""));
+  reader.onload = () => {
+    if (openText(String(reader.result || ""))) rememberFileName(file.name);
+  };
   reader.readAsText(file);
 });
 
